@@ -9,10 +9,10 @@ Requirements for v1 release. Each maps to a Vertical MVP roadmap phase.
 
 ### Foundation, Theme & Storage Verification
 
-- [ ] **FOUND-01**: Existing UI theme (colors, typography, spacing, radii, shadows, animations, dark mode, icons, mobile behavior) is documented in `UI_THEME.md` with source file references and reviewed before any UI edits; existing components/styles are preserved.
-- [ ] **FOUND-02**: Backblaze B2 private bucket setup (bucket-scoped application key, CORS allowing `PUT`/`GET`, `Content-MD5`, `Content-Type`, exposing `ETag`, and `requestChecksumCalculation: "WHEN_REQUIRED"`) is verified end-to-end for multipart upload, resume, signed download, and wrong-MD5 rejection.
-- [ ] **FOUND-03**: Auth and shared server foundations are hardened: strict string/email validation, JSON `{ error }` payloads on `429` rate limits, centralized `getCookieOptions()` helper enforcing `HttpOnly`, `Secure` (prod), and `SameSite=Lax`, and Express serving built `client/dist` from the same origin in production.
-- [ ] **FOUND-04**: Request validation and error hygiene eliminate crash paths: strict positive-integer validation for `:id`, `size`, `partSize`, `partNumber`, and `expiresInHours`; safe numeric conversion in `formatBytes` for PostgreSQL `BIGINT` strings; and removal of duplicated Axios auth helpers / nested `<PageShell>` wrappers.
+- [x] **FOUND-01**: Existing UI theme (colors, typography, spacing, radii, shadows, animations, dark mode, icons, mobile behavior) is documented in `UI_THEME.md` with source file references and reviewed before any UI edits; existing components/styles are preserved.
+- [x] **FOUND-02**: Backblaze B2 private bucket setup (bucket-scoped application key, CORS allowing `PUT`/`GET`, `Content-MD5`, `Content-Type`, exposing `ETag`, and `requestChecksumCalculation: "WHEN_REQUIRED"`) is verified end-to-end for multipart upload, resume, signed download, and wrong-MD5 rejection.
+- [x] **FOUND-03**: Auth and shared server foundations are hardened: strict string/email validation, JSON `{ error }` payloads on `429` rate limits, centralized `getCookieOptions()` helper enforcing `HttpOnly`, `Secure` (prod), and `SameSite=Lax`, and Express serving built `client/dist` from the same origin in production.
+- [x] **FOUND-04**: Request validation and error hygiene eliminate crash paths: strict positive-integer validation for `:id`, `size`, `partSize`, `partNumber`, and `expiresInHours`; safe numeric conversion in `formatBytes` for PostgreSQL `BIGINT` strings; and removal of duplicated Axios auth helpers / nested `<PageShell>` wrappers.
 
 ### Verified Multipart Upload
 
@@ -78,10 +78,10 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| FOUND-01 | Phase 1 | Pending |
-| FOUND-02 | Phase 1 | Pending |
-| FOUND-03 | Phase 1 | Pending |
-| FOUND-04 | Phase 1 | Pending |
+| FOUND-01 | Phase 1 | Complete |
+| FOUND-02 | Phase 1 | Complete |
+| FOUND-03 | Phase 1 | Complete |
+| FOUND-04 | Phase 1 | Complete |
 | UPLD-01 | Phase 2 | Pending |
 | UPLD-02 | Phase 2 | Pending |
 | UPLD-03 | Phase 2 | Pending |

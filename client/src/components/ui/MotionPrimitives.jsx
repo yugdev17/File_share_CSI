@@ -26,6 +26,7 @@ export function GlowButton({
   children,
   className = '',
   variant = 'primary',
+  size = 'md',
   disabled = false,
   loading = false,
   onClick,
@@ -38,6 +39,11 @@ export function GlowButton({
     ghost: 'bg-muted text-muted-foreground hover:bg-muted/50',
   };
 
+  const sizes = {
+    md: 'px-5 py-2.5',
+    sm: 'px-3 py-1.5 text-xs',
+  };
+
   return (
     <motion.button
       type={type}
@@ -46,8 +52,9 @@ export function GlowButton({
       disabled={disabled || loading}
       onClick={onClick}
       className={cn(
-        'relative inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none',
+        'relative inline-flex items-center justify-center gap-2 rounded-xl font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none',
         variants[variant],
+        sizes[size] || sizes.md,
         className
       )}
       {...props}

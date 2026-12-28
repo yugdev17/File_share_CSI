@@ -1,13 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence } from 'motion/react';
-import axios from 'axios';
-import { PageShell } from '@/components/ui/MotionPrimitives';
+import { getMe, logout } from '@/api/client';
 import LoginPage from '@/pages/LoginPage';
 import DashboardPage from '@/pages/DashboardPage';
 import SharePage from '@/pages/SharePage';
-
-const API = import.meta.env.VITE_API_BASE_URL || '/api';
 
 function LogoutHandler({ onLogout }) {
   const navigate = useNavigate();
@@ -38,10 +35,9 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    axios
-      .get(`${API}/auth/me`, { withCredentials: true })
-      .then((res) => {
-        if (active) setUser(res.data.user);
+    getMe()
+      .then((user) => {
+        if (active) setUser(user);
       })
       .catch(() => {
         if (active) setUser(null);
@@ -54,10 +50,10 @@ export default function App() {
     };
   }, []);
 
-  const handleLogout = async () => {
-    await axios.post(`${API}/auth/logout`, {}, { withCredentials: true });
+  const handleLogout = useCallback(async () => {
+    await logout();
     setUser(null);
-  };
+  }, []);
 
   if (loading) {
     return (
@@ -68,23 +64,21 @@ export default function App() {
   }
 
   return (
-    <PageShell>
-      <AnimatePresence mode="wait">
-        <Routes location={location} key={location.pathname}>
-          <Route
-            path="/login"
-            element={user ? <Navigate to="/" replace /> : <LoginPage onAuth={setUser} />}
-          />
-          <Route path="/logout" element={<LogoutHandler onLogout={handleLogout} />} />
-          <Route path="/share" element={<SharePage />} />
-          <Route path="/s/:code" element={<SharePage />} />
-          <Route
-            path="/"
-            element={user ? <DashboardPage user={user} onLogout={handleLogout} /> : <Navigate to="/login" replace />}
-          />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </AnimatePresence>
-    </PageShell>
+    <AnimatePresence mode="wait">
+      <Routes location={location} key={location.pathname}>
+        <Route
+          path="/login"
+          element={user ? <Navigate to="/" replace /> : <LoginPage onAuth={setUser} />}
+        />
+        <Route path="/logout" element={<LogoutHandler onLogout={handleLogout} />} />
+        <Route path="/share" element={<SharePage />} />
+        <Route path="/s/:code" element={<SharePage />} />
+        <Route
+          path="/"
+          element={user ? <DashboardPage user={user} onLogout={handleLogout} /> : <Navigate to="/login" replace />}
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </AnimatePresence>
   );
 }

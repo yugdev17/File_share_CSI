@@ -1,14 +1,15 @@
 import SparkMD5 from 'spark-md5';
-import { initUpload, getPartUrl, recordPart, completeUpload, abortUpload } from '@/api/client';
+import { initUpload, getPartUrl, recordPart, completeUpload } from '@/api/client';
 
 export const PART_SIZE = 5 * 1024 * 1024; // 5 MiB
 
 export function formatBytes(bytes) {
-  if (bytes === 0) return '0 Bytes';
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num <= 0) return '0 Bytes';
   const k = 1024;
   const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+  const i = Math.max(0, Math.min(Math.floor(Math.log(num) / Math.log(k)), sizes.length - 1));
+  return parseFloat((num / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
 export async function computeChunkMD5(chunk) {
@@ -73,7 +74,7 @@ export async function uploadFile({ file, expiresInHours, onProgress, onInit, sig
     // Get signed URL from backend
     const { url } = await getPartUrl(fileId, partNumber);
 
-    // PUT directly to R2 (no extra headers — avoid forbidden Content-Length / unsigned CORS mismatches)
+    // PUT directly to object store (no extra headers — avoid forbidden Content-Length / unsigned CORS mismatches)
     const putRes = await fetch(url, {
       method: 'PUT',
       body: chunkBlob,
@@ -81,13 +82,13 @@ export async function uploadFile({ file, expiresInHours, onProgress, onInit, sig
     });
 
     if (!putRes.ok) {
-      throw new Error(`R2 rejected part ${partNumber}: ${putRes.status}`);
+      throw new Error(`Object store rejected part ${partNumber}: ${putRes.status}`);
     }
 
     const etag = putRes.headers.get('ETag');
     if (!etag) {
       throw new Error(
-        'R2 did not return ETag header. Ensure R2 bucket CORS exposes ETag (ExposeHeaders: ["ETag"]).'
+        'Object store did not return ETag header. Ensure bucket CORS exposes ETag (ExposeHeaders: ["ETag"]).'
       );
     }
 

@@ -18,7 +18,6 @@ import { cn } from '@/lib/utils';
 import {
   formatBytes,
   uploadFile,
-  PART_SIZE,
 } from '@/utils/upload';
 import {
   listFiles,
@@ -50,6 +49,7 @@ export default function DashboardPage({ user, onLogout }) {
   const [loggingOut, setLoggingOut] = useState(false);
   const uploadControllerRef = useRef(null);
   const activeFileIdRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   useEffect(() => {
     loadFiles();
@@ -232,19 +232,19 @@ export default function DashboardPage({ user, onLogout }) {
                   : 'border-border bg-muted/30 hover:border-primary/50'
               )}
             >
-              <input type="file" onChange={handleFileInput} className="hidden" accept="*" />
+              <input ref={fileInputRef} type="file" onChange={handleFileInput} className="hidden" accept="*" />
               <div className="flex flex-col items-center gap-2">
                 <ArrowRight className="w-6 h-6 text-muted-foreground" />
                 <p className="text-sm text-muted-foreground">
                   Drag and drop a file here, or{' '}
                   <span
                     className="text-primary cursor-pointer hover:underline"
-                    onClick={() => document.querySelector('input[type=file]').click()}
+                    onClick={() => fileInputRef.current?.click()}
                   >
                     browse files
                   </span>
                 </p>
-                <p className="text-xs text-muted-foreground">Max 500 MB • 5 MiB part chunks</p>
+                <p className="text-xs text-muted-foreground">Max 500 MB • multipart upload</p>
               </div>
 
               <div className="mt-4 flex flex-col items-center gap-3">
@@ -286,7 +286,7 @@ export default function DashboardPage({ user, onLogout }) {
                 </div>
                 <div className="flex items-center gap-4 text-xs text-muted-foreground">
                   <ParticleSphere className="w-4 h-4" status="active" />
-                  <span>Uploading chunks to R2…</span>
+                  <span>Uploading chunks…</span>
                   <GlowButton variant="destructive" size="sm" onClick={cancelUpload}>
                     Cancel
                   </GlowButton>

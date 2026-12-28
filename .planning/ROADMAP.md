@@ -18,7 +18,7 @@ Harden and complete the existing brownfield temporary-code file sharing applicat
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Foundation, Theme & Storage Verification** - Document the existing UI theme before any UI edits, verify Backblaze B2 multipart/CORS/checksum behavior end-to-end, and harden auth, cookies, rate limits, validation, and same-origin static serving.
+- [x] **Phase 1: Foundation, Theme & Storage Verification** - Document the existing UI theme before any UI edits, verify Backblaze B2 multipart/CORS/checksum behavior end-to-end, and harden auth, cookies, rate limits, validation, and same-origin static serving.
 - [ ] **Phase 2: Verified Multipart Upload** - Upgrade multipart upload to `8 MiB` chunks with up-front MD5 manifests, idempotent init, signed `Content-MD5` + `Content-Length` part URLs, strict ownership `404` checks, and atomic completion with `HeadObject` size verification.
 - [ ] **Phase 3: Progress, Retry & Resume** - Add 3-way concurrent `XMLHttpRequest` uploads with live progress, jittered retries and URL refresh, offline pause/resume, B2 `ListParts` reconciliation (`GET /api/files/:id`), cross-refresh MD5-verified resume, and safe cancellation.
 - [ ] **Phase 4: Temporary Sharing & Download** - Harden CSPRNG 8-character share codes, 5-minute presigned attachment downloads with history logging, uniform HTTP `404` responses across invalid/expired/revoked codes, and `SharePage.jsx` lookup/`429` fixes.
@@ -37,7 +37,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   2. Backblaze B2 private bucket configuration (bucket-scoped key, CORS allowing `PUT`/`GET`, `Content-MD5`, `Content-Type`, exposing `ETag`, and `requestChecksumCalculation: "WHEN_REQUIRED"`) is verified end-to-end for multipart upload, resume, signed download, and wrong-MD5 rejection.
   3. Non-string auth inputs return `400` instead of `500`, rate-limited (`429`) responses return JSON `{ error }` payloads, session cookies use one centralized `getCookieOptions()` helper (`HttpOnly`, `Secure` in prod, `SameSite=Lax`), and production Express serves `client/dist` from the same origin.
   4. Invalid `:id` or numeric upload fields fail cleanly with `400`/`404` instead of `500`, `formatBytes` safely handles PostgreSQL `BIGINT` strings (including `"0"`), and `App.jsx` reuses `client/src/api/client.js` with no nested `<PageShell>` wrappers.
-**Plans**: TBD
+**Plans**: 4/4 complete (1.1–1.4)
 **UI hint**: yes
 
 ### Phase 2: Verified Multipart Upload
@@ -111,7 +111,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Foundation, Theme & Storage Verification | 0/TBD | Not started | - |
+| 1. Foundation, Theme & Storage Verification | 4/4 | Complete | 2026-12-28 |
 | 2. Verified Multipart Upload | 0/TBD | Not started | - |
 | 3. Progress, Retry & Resume | 0/TBD | Not started | - |
 | 4. Temporary Sharing & Download | 0/TBD | Not started | - |
