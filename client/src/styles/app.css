@@ -1,0 +1,59 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-background: #07080d;
+  --color-card: #0e1017;
+  --color-foreground: #f4f4f6;
+  --color-muted: #1b1e28;
+  --color-muted-foreground: #8b92a5;
+  --color-border: rgba(255, 255, 255, 0.09);
+  --color-primary: #34d399;
+  --color-primary-foreground: #04130d;
+  --color-destructive: #f87171;
+  --color-destructive-foreground: #ffffff;
+
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+}
+
+* {
+  border-color: var(--color-border);
+}
+
+body {
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font-family: var(--font-sans);
+  min-height: 100vh;
+  position: relative;
+  overflow-x: hidden;
+}
+
+/* Ambient obsidian background with faint dot grid + soft top glow */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background-image:
+    radial-gradient(#141620 1px, transparent 1px),
+    radial-gradient(600px circle at 50% 0%, rgba(52, 211, 153, 0.04), transparent 40%);
+  background-size: 24px 24px, 100% 100%;
+  pointer-events: none;
+  z-index: -1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin,
+  .animate-pulse,
+  [data-motion-reduce] {
+    animation: none !important;
+    transition: none !important;
+  }
+}
