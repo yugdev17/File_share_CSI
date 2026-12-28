@@ -1,83 +1,126 @@
 import 'dotenv/config';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import express from 'express';
 import session from 'express-session';
 import pgSession from 'connect-pg-simple';
 import cors from 'cors';
 
-// NOTE: Rate limiters are defined in auth.js; no need to import here.
-
-// Startup checks
-if (!process.env.DATABASE_URL) {
-  console.error('FATAL: DATABASE_URL environment variable is not set.');
-  process.exit(1);
-}
-if (!process.env.SESSION_SECRET) {
-  console.error('FATAL: SESSION_SECRET environment variable is not set.');
-  process.exit(1);
-}
-
 import { pool } from './config/db.js';
+import { getCookieOptions } from './config/cookies.js';
 import authRouter from './api/auth.js';
 import filesRouter from './api/files.js';
 import shareRouter from './api/share.js';
 
-const app = express();
-const port = process.env.PORT || 3000;
-const isProduction = process.env.NODE_ENV === 'production';
-const cookieSameSite = process.env.COOKIE_SAMESITE || (isProduction ? 'none' : 'lax');
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
-// Create a Postgres-backed session store
-const pgStoreClass = pgSession(session);
-const pgStore = new pgStoreClass({ pool, tableName: 'session' });
+export function createApp({ sessionStore, sessionSecret, isProduction, clientDistDir } = {}) {
+  const app = express();
+  const isProd = isProduction ?? (process.env.NODE_ENV === 'production');
+  const secret = sessionSecret ?? process.env.SESSION_SECRET;
 
-app.set('trust proxy', 1);
+  let store = sessionStore;
+  if (!store) {
+    const PgStore = pgSession(session);
+    store = new PgStore({ pool, tableName: 'session' });
+  }
 
-// CORS: allow the frontend origin and credentials (so cookies work)
-app.use(cors({
-  origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
-  credentials: true,
-}));
+  const cookieOptions = getCookieOptions();
+  if (isProduction !== undefined) {
+    cookieOptions.secure = isProd || cookieOptions.sameSite === 'none';
+  }
+  const clearCookieOptions = { ...cookieOptions };
+  delete clearCookieOptions.maxAge;
+  app.locals.clearCookieOptions = clearCookieOptions;
 
-app.use(express.json());
+  app.set('trust proxy', 1);
 
-// Session configuration: HttpOnly, Secure (in prod), SameSite=Lax, 7 days
-app.use(session({
-  store: pgStore,
-  secret: process.env.SESSION_SECRET,
-  resave: false,
-  saveUninitialized: false,
-  cookie: {
-    httpOnly: true,
-    secure: isProduction,
-    sameSite: cookieSameSite,
-    maxAge: 1000 * 60 * 60 * 24 * 7,
-  },
-}));
+  // CORS: allow the frontend origin and credentials (so cookies work)
+  app.use(cors({
+    origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
+    credentials: true,
+  }));
 
-// Health check endpoint
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok' });
-});
+  app.use(express.json());
 
-// Auth routes (register, login, logout). The login route is rate-limited.
-app.use('/api/auth', authRouter);
+  // Session configuration: HttpOnly, Secure (in prod), SameSite=Lax by default, 7 days
+  app.use(session({
+    store,
+    secret,
+    resave: false,
+    saveUninitialized: false,
+    cookie: cookieOptions,
+  }));
 
-app.use('/api/files', filesRouter);
-app.use('/api/share', shareRouter);
+  // Health check endpoint
+  app.get('/api/health', (req, res) => {
+    res.json({ status: 'ok' });
+  });
 
-// Global 404 handler
-app.use((req, res) => {
-  res.status(404).json({ error: 'Not found' });
-});
+  // API routes
+  app.use('/api/auth', authRouter);
+  app.use('/api/files', filesRouter);
+  app.use('/api/share', shareRouter);
 
-// Centralised error handler
-app.use((err, req, res, next) => {
-  console.error(err);
-  res.status(500).json({ error: 'Internal server error' });
-});
+  // Return JSON 404 for unknown API routes before SPA fallback
+  app.use('/api', (req, res) => {
+    res.status(404).json({ error: 'Not found' });
+  });
 
-app.listen(port, () => {
-  console.log(`Server listening on port ${port}`);
-});
+  // Serve built frontend same-origin in production
+  if (isProd) {
+    const distDir = path.resolve(clientDistDir || path.resolve(__dirname, '../../client/dist'));
+    const indexPath = path.join(distDir, 'index.html');
+    if (fs.existsSync(indexPath)) {
+      app.use(express.static(distDir));
+      app.get('*', (req, res) => {
+        res.sendFile(indexPath);
+      });
+    } else {
+      console.warn('client/dist/index.html not found; skipping static frontend serving.');
+    }
+  }
+
+  // Global 404 handler
+  app.use((req, res) => {
+    res.status(404).json({ error: 'Not found' });
+  });
+
+  // Centralised error handler
+  app.use((err, req, res, next) => {
+    if (err?.type === 'entity.parse.failed' || (err instanceof SyntaxError && err.status === 400 && 'body' in err)) {
+      return res.status(400).json({ error: 'Invalid JSON request body' });
+    }
+    if (err?.type === 'entity.too.large' || err?.status === 413) {
+      return res.status(413).json({ error: 'Request body too large' });
+    }
+    console.error(err);
+    res.status(500).json({ error: 'Internal server error' });
+  });
+
+  return app;
+}
+
+const isMain = Boolean(process.argv[1] && path.resolve(process.argv[1]) === __filename);
+let app = null;
+
+if (isMain) {
+  if (!process.env.DATABASE_URL) {
+    console.error('FATAL: DATABASE_URL environment variable is not set.');
+    process.exit(1);
+  }
+  if (!process.env.SESSION_SECRET) {
+    console.error('FATAL: SESSION_SECRET environment variable is not set.');
+    process.exit(1);
+  }
+
+  const port = process.env.PORT || 3000;
+  app = createApp();
+  app.listen(port, () => {
+    console.log(`Server listening on port ${port}`);
+  });
+}
 
 export default app;
