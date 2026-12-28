@@ -1,0 +1,36 @@
+# Progress Tracker — File Share CSI
+
+## Project Overview
+
+Brownfield hardening and completion of the temporary-code file sharing application (`client/` React + Vite SPA, `server/` Express + PostgreSQL API, Backblaze B2 object storage). Senders upload files up to `500 MiB` in `8 MiB` integrity-verified multipart chunks with retry and resume; anonymous recipients download via unique 8-character temporary codes backed by short-lived signed URLs.
+
+## Execution Pacing & Workflow
+
+- **Pacing:** Plan-by-plan (`interactive`, `sequential`)
+- **Roles:** `worker` (implementation) and `reviewer` (read-only audit)
+- **Checkpoints:** Plain-English explanation + concrete verification steps before and after each plan; wait for `"next"` before advancing.
+- **UI Gate:** [`UI_THEME.md`](UI_THEME.md) (`FOUND-01`) must be reviewed and approved before any UI edits begin.
+
+## Roadmap Overview (6-Phase Vertical MVP)
+
+| Phase | Title | Requirements | Plans Complete | Status |
+|---|---|---|---|---|
+| 1 | Foundation, Theme & Storage Verification | `FOUND-01`, `FOUND-02`, `FOUND-03`, `FOUND-04` | 1/4 | In progress |
+| 2 | Verified Multipart Upload | `UPLD-01` – `UPLD-05` | 0/TBD | Not started |
+| 3 | Progress, Retry & Resume | `RESM-01` – `RESM-05` | 0/TBD | Not started |
+| 4 | Temporary Sharing & Download | `SHAR-01` – `SHAR-03` | 0/TBD | Not started |
+| 5 | Revocation, Quotas, Cleanup & History | `LIFE-01` – `LIFE-04` | 0/TBD | Not started |
+| 6 | Verification, Failure Testing & Documentation | `QUAL-01` – `QUAL-03` | 0/TBD | Not started |
+
+## Phase 1: Foundation, Theme & Storage Verification
+
+| Plan | Requirement | Summary | Status | Notes / Artifacts |
+|---|---|---|---|---|
+| **1.1** | `FOUND-01` | Document existing UI theme in `UI_THEME.md` and initialize `PROGRESS.md` | **Completed & Approved (2026-12-28) — Reviewer: APPROVED WITH MINOR ISSUES (2 LOW fixed)** | Created [`UI_THEME.md`](UI_THEME.md) and [`PROGRESS.md`](PROGRESS.md). No existing app files modified. |
+| **1.2** | `FOUND-02` | Backblaze B2 verification script & S3 checksum/MD5 config (`requestChecksumCalculation: "WHEN_REQUIRED"`, CORS/multipart/wrong-MD5 check) | Pending | Waiting for Plan 1.1 review & `"next"`. |
+| **1.3** | `FOUND-03` | Auth validation (`400` on non-string inputs), JSON `429` rate limits, centralized `getCookieOptions()`, same-origin `client/dist` serving in prod | Pending | — |
+| **1.4** | `FOUND-04` | Strict `:id`/numeric validation, `formatBytes` `BIGINT` fix, `App.jsx` API client reuse & nested `<PageShell>` cleanup (plus minor hygiene items noted in `UI_THEME.md` §10) | Pending | Preserve existing visual design 100%. |
+
+## Change Log
+
+- **2026-12-28 — Plan 1.1 (`FOUND-01`):** Created `UI_THEME.md` documenting all existing colors, dark mode/ambient background, typography, spacing/layout/mobile behavior, radii/borders/shadows/focus rings, animations/reduced-motion, icons/`input-otp`, reusable components, page structures, and strict preservation rules. Initialized `PROGRESS.md`.
