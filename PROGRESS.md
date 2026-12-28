@@ -15,7 +15,7 @@ Brownfield hardening and completion of the temporary-code file sharing applicati
 
 | Phase | Title | Requirements | Plans Complete | Status |
 |---|---|---|---|---|
-| 1 | Foundation, Theme & Storage Verification | `FOUND-01`, `FOUND-02`, `FOUND-03`, `FOUND-04` | 1/4 | In progress |
+| 1 | Foundation, Theme & Storage Verification | `FOUND-01`, `FOUND-02`, `FOUND-03`, `FOUND-04` | 2/4 | In progress |
 | 2 | Verified Multipart Upload | `UPLD-01` – `UPLD-05` | 0/TBD | Not started |
 | 3 | Progress, Retry & Resume | `RESM-01` – `RESM-05` | 0/TBD | Not started |
 | 4 | Temporary Sharing & Download | `SHAR-01` – `SHAR-03` | 0/TBD | Not started |
@@ -27,10 +27,11 @@ Brownfield hardening and completion of the temporary-code file sharing applicati
 | Plan | Requirement | Summary | Status | Notes / Artifacts |
 |---|---|---|---|---|
 | **1.1** | `FOUND-01` | Document existing UI theme in `UI_THEME.md` and initialize `PROGRESS.md` | **Completed & Approved (2026-12-28) — Reviewer: APPROVED WITH MINOR ISSUES (2 LOW fixed)** | Created [`UI_THEME.md`](UI_THEME.md) and [`PROGRESS.md`](PROGRESS.md). No existing app files modified. |
-| **1.2** | `FOUND-02` | Backblaze B2 verification script & S3 checksum/MD5 config (`requestChecksumCalculation: "WHEN_REQUIRED"`, CORS/multipart/wrong-MD5 check) | Pending | Waiting for Plan 1.1 review & `"next"`. |
+| **1.2** | `FOUND-02` | Backblaze B2 verification script & S3 checksum/MD5 config (`requestChecksumCalculation: "WHEN_REQUIRED"`, CORS/multipart/wrong-MD5 check) | **Completed & Verified (2026-12-28) — Reviewer: APPROVED; live verify:b2 8/8 PASSED (wrong MD5 HTTP 400 BadDigest, wrong Content-Length HTTP 403 SignatureDoesNotMatch, ListParts reconciliation, SHA-256 round-trip, CORS PUT/GET + live ETag exposure)** | Updated `server/src/services/r2.js` and `server/package.json`; created `server/scripts/verify-b2.js` and `server/scripts/set-b2-cors.js`. |
 | **1.3** | `FOUND-03` | Auth validation (`400` on non-string inputs), JSON `429` rate limits, centralized `getCookieOptions()`, same-origin `client/dist` serving in prod | Pending | — |
 | **1.4** | `FOUND-04` | Strict `:id`/numeric validation, `formatBytes` `BIGINT` fix, `App.jsx` API client reuse & nested `<PageShell>` cleanup (plus minor hygiene items noted in `UI_THEME.md` §10) | Pending | Preserve existing visual design 100%. |
 
 ## Change Log
 
+- **2026-12-28 — Plan 1.2 (`FOUND-02`):** Hardened `server/src/services/r2.js` (`requestChecksumCalculation: 'WHEN_REQUIRED'`, optional signed `ContentMD5`/`ContentLength` on `getUploadPartUrl`, plus `listParts`, `headObject`, `getBucketCors`, and `putBucketCors`), created `server/scripts/verify-b2.js` and `server/scripts/set-b2-cors.js`, and added `verify:b2` and `cors:b2` scripts to `server/package.json`. Reviewer approved; applied CORS via `npm run cors:b2` and passed all 8/8 live checks in `npm run verify:b2`.
 - **2026-12-28 — Plan 1.1 (`FOUND-01`):** Created `UI_THEME.md` documenting all existing colors, dark mode/ambient background, typography, spacing/layout/mobile behavior, radii/borders/shadows/focus rings, animations/reduced-motion, icons/`input-otp`, reusable components, page structures, and strict preservation rules. Initialized `PROGRESS.md`.
