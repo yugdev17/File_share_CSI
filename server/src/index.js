@@ -18,6 +18,8 @@ if (!process.env.SESSION_SECRET) {
 
 import { pool } from './config/db.js';
 import authRouter from './api/auth.js';
+import filesRouter from './api/files.js';
+import shareRouter from './api/share.js';
 
 const app = express();
 const port = process.env.PORT || 3000;
@@ -59,6 +61,9 @@ app.get('/api/health', (req, res) => {
 
 // Auth routes (register, login, logout). The login route is rate-limited.
 app.use('/api/auth', authRouter);
+
+app.use('/api/files', filesRouter);
+app.use('/api/share', shareRouter);
 
 // Global 404 handler
 app.use((req, res) => {
