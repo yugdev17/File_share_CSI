@@ -119,7 +119,7 @@ export default function DashboardPage({ user, onLogout }) {
       if (err.name === 'AbortError') {
         setUploadError('Upload cancelled');
       } else {
-        setUploadError(err.message || 'Upload failed');
+        setUploadError(err.response?.data?.error || err.message || 'Upload failed');
       }
     } finally {
       setUploading(false);
@@ -314,7 +314,7 @@ export default function DashboardPage({ user, onLogout }) {
                     type="text"
                     readOnly
                     value={window.location.origin + '/s/' + completedFile.share_code}
-                    className="flex-1 bg-muted/30 border border-border rounded-xl px-3 py-2 text-xs font-mono text-foreground outline-none"
+                    className="flex-1 bg-surface border border-border rounded-xl px-3 py-2 text-xs font-mono text-foreground outline-none"
                   />
                   <GlowButton
                     variant="primary"

@@ -21,6 +21,13 @@
   --radius-md: 0.5rem;
   --radius-lg: 0.75rem;
   --radius-xl: 1rem;
+
+  /* Refined surfaces for hover/elevated states */
+  --color-surface: #131620;
+  --color-surface-hover: #191d2a;
+
+  /* Focus ring for keyboard accessibility */
+  --color-ring: rgba(52, 211, 153, 0.35);
 }
 
 * {
@@ -56,4 +63,15 @@ body::before {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Focus ring for keyboard accessibility */
+.focus-ring:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--color-ring);
+}
+
+/* Surface hover states */
+.surface-hover:hover {
+  background-color: var(--color-surface-hover);
 }

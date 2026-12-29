@@ -22,7 +22,7 @@ function OTPSlot({ char, hasFakeCaret, isActive, status }) {
   return (
     <div
       className={cn(
-        'relative flex h-12 w-9 sm:h-14 sm:w-11 items-center justify-center rounded-xl border transition-all duration-300 font-mono text-lg sm:text-xl font-bold select-none',
+        'relative flex h-11 w-7 sm:h-14 sm:w-11 items-center justify-center rounded-xl border transition-all duration-300 font-mono text-base sm:text-xl font-bold select-none',
         isSuccess
           ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400'
           : isError
@@ -92,7 +92,7 @@ export function ShareCodeInput({
   };
 
   return (
-    <div className="relative w-full max-w-md mx-auto rounded-2xl border border-border bg-gradient-to-b from-card to-card/60 p-6 sm:p-8 backdrop-blur-xl overflow-hidden group select-none">
+    <div className="relative w-full max-w-lg mx-auto rounded-2xl border border-border bg-gradient-to-b from-card to-card/60 p-3 sm:p-8 backdrop-blur-xl overflow-hidden group select-none">
       <div className="absolute -top-12 -right-12 w-32 h-32 bg-primary/10 rounded-full blur-2xl pointer-events-none group-hover:bg-primary/15 transition-colors duration-500" />
       <div className="absolute -bottom-12 -left-12 w-32 h-32 bg-primary/5 rounded-full blur-2xl pointer-events-none" />
       <div className="flex flex-col items-center gap-6">
@@ -139,9 +139,9 @@ export function ShareCodeInput({
           onChange={handleChange}
           pattern={REGEXP_ONLY_DIGITS_AND_CHARS}
           disabled={disabled || isLoading}
-          containerClassName="flex items-center justify-center gap-1.5 sm:gap-2"
+          containerClassName="flex items-center justify-center gap-1 sm:gap-2"
           render={({ slots }) => (
-            <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="flex items-center gap-1 sm:gap-2">
               {slots.map((slot, idx) => (
                 <OTPSlot key={idx} {...slot} status={status} />
               ))}

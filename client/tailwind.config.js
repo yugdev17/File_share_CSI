@@ -14,6 +14,9 @@ export default {
         'primary-foreground': 'var(--color-primary-foreground)',
         destructive: 'var(--color-destructive)',
         'destructive-foreground': 'var(--color-destructive-foreground)',
+        surface: 'var(--color-surface)',
+        'surface-hover': 'var(--color-surface-hover)',
+        ring: 'var(--color-ring)',
       },
       fontFamily: {
         sans: ['"Inter"', 'system-ui', 'sans-serif'],

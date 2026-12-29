@@ -106,7 +106,7 @@ export default function SharePage() {
         animate={{ opacity: 1, y: 0 }}
         className="flex min-h-screen flex-col items-center justify-center px-4 py-12"
       >
-        <div className="w-full max-w-md mb-4">
+        <div className="w-full max-w-xl mb-4">
           <Link
             to="/"
             className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors"
@@ -115,7 +115,7 @@ export default function SharePage() {
           </Link>
         </div>
 
-        <GlassCard className="w-full max-w-md p-8 sm:p-10">
+        <GlassCard className="w-full max-w-xl p-4 sm:p-10">
           <div className="flex items-center gap-2 mb-6">
             <Share2 className="w-6 h-6 text-primary" />
             <h2 className="text-xl font-bold text-foreground">Enter Share Code</h2>

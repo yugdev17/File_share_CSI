@@ -77,7 +77,7 @@ export default function LoginPage({ onAuth }) {
                 disabled={submitting}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="flex-1 bg-muted/30 border border-border rounded-xl px-4 py-2.5 text-foreground focus:ring-2 focus:ring-primary outline-none transition-colors"
+                className="flex-1 bg-surface placeholder:text-muted-foreground border border-border rounded-xl px-4 py-2.5 text-foreground focus:ring-2 focus:ring-primary outline-none transition-colors"
               />
             </div>
             <div className="flex items-center gap-2">
@@ -90,7 +90,7 @@ export default function LoginPage({ onAuth }) {
                 minLength={mode === 'register' ? 8 : undefined}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="flex-1 bg-muted/30 border border-border rounded-xl px-4 py-2.5 text-foreground focus:ring-2 focus:ring-primary outline-none transition-colors"
+                className="flex-1 bg-surface placeholder:text-muted-foreground border border-border rounded-xl px-4 py-2.5 text-foreground focus:ring-2 focus:ring-primary outline-none transition-colors"
               />
             </div>
             <GlowButton

@@ -20,9 +20,11 @@ Defined as CSS custom properties on `:root` in [`client/src/styles/app.css`](cli
 | `--color-primary-foreground` | `#04130d` | `primary-foreground` (`text-primary-foreground`) | High-contrast dark ink on emerald `primary` buttons and active expiry pills |
 | `--color-destructive` | `#f87171` | `destructive` (`bg-destructive`) | Destructive button fill (`GlowButton variant="destructive"`) |
 | `--color-destructive-foreground` | `#ffffff` | `destructive-foreground` | Defined token (note: `GlowButton` currently uses `text-white` directly) |
-| `--color-surface` | `#131620` | `surface` (`bg-surface`) | Refined elevated surface token (defined in CSS & Tailwind config) |
+| `--color-surface` | `#131620` | `surface` (`bg-surface`) | Refined elevated surface token used for form inputs (`LoginPage` and `DashboardPage` share-link input) (defined in CSS & Tailwind config) |
 | `--color-surface-hover` | `#191d2a` | `surface-hover` (`bg-surface-hover`) | Hover surface token used by `.surface-hover:hover` |
 | `--color-ring` | `rgba(52, 211, 153, 0.35)` | `ring` (`ring-ring`) | Soft emerald keyboard focus ring used by `.focus-ring:focus-visible` |
+
+> **Tailwind v3 opacity modifier limitation:** All bare `var(--color-*)` tokens mapped in `client/tailwind.config.js` (not just `muted`) do **not** emit `/opacity` utilities (such as `bg-muted/30`, `bg-primary/10`, `to-card/60`, etc.) in Tailwind CSS v3. Those classes are dropped from the compiled CSS, leaving elements with transparent or browser-default white fills. Form inputs (`LoginPage` and `DashboardPage` share-link input) therefore use solid `bg-surface` (`#131620`) instead of `bg-muted/30`. (`ShareCodeInput` retains its original `bg-muted/30` idle slot class on the dark glass card.)
 
 ### Utility Palette Shades Used Directly in Components
 
@@ -83,7 +85,7 @@ https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=J
 | Completion / status title (`<h4>`) | `font-semibold text-foreground` | `DashboardPage.jsx`, `SharePage.jsx` |
 | Body / form / list items | `text-sm` (`text-foreground` / `text-muted-foreground`) | All pages |
 | Labels / helper / metadata / errors | `text-xs` (`leading-relaxed` on subtitle, `uppercase tracking-wider` on expiry label) | `DashboardPage.jsx`, `SharePage.jsx`, `ShareCodeInput.jsx` |
-| OTP slot glyphs | `font-mono text-lg sm:text-xl font-bold select-none` | `ShareCodeInput.jsx` |
+| OTP slot glyphs | `font-mono text-base sm:text-xl font-bold select-none` | `ShareCodeInput.jsx` |
 | Share codes, links, status badges, percentages, global loading text | `font-mono text-xs` or `font-mono text-sm` (`uppercase tracking-widest` on `ShareCodeInput` status line) | `App.jsx`, `DashboardPage.jsx`, `SharePage.jsx`, `ShareCodeInput.jsx` |
 
 ---
@@ -96,15 +98,15 @@ https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=J
 |---|---|---|
 | `LoginPage` | `flex min-h-screen flex-col items-center justify-center px-4` | `GlassCard`: `w-full max-w-md p-8 sm:p-12` |
 | `DashboardPage` | `flex min-h-screen flex-col items-center justify-start pt-8 px-4` | Outer `GlassCard`: `w-full max-w-3xl p-8 sm:p-12`<br>Upload `GlassCard`: `mb-8 p-6 sm:p-8`<br>My files `GlassCard`: *(currently no padding class — note for future cleanup)* |
-| `SharePage` | `flex min-h-screen flex-col items-center justify-center px-4 py-12` | Back link container: `w-full max-w-md mb-4`<br>`GlassCard`: `w-full max-w-md p-8 sm:p-10` |
-| `ShareCodeInput` | Centered inside page card | `w-full max-w-md mx-auto p-6 sm:p-8` |
+| `SharePage` | `flex min-h-screen flex-col items-center justify-center px-4 py-12` | Back link container: `w-full max-w-xl mb-4`<br>`GlassCard`: `w-full max-w-xl p-4 sm:p-10` |
+| `ShareCodeInput` | Centered inside page card | `w-full max-w-lg mx-auto p-3 sm:p-8` |
 | Loading / Logout states | `min-h-screen flex items-center justify-center` | Centered text |
 
 ### Spacing & Gap Rhythm
 
 - Major section spacing: `mb-8` (dashboard header, upload card), `mb-6` (brand headers, subtitles, error banners, "My files" header), `mt-6` (progress block, completion banner, auth toggle), `mt-8 pt-6` (login share-code divider).
 - Form & vertical stacks: `space-y-3` (login inputs, upload progress), `space-y-2` (file rows, share file metadata).
-- Flex gaps: `gap-1.5` (OTP slots on mobile, share code actions), `gap-2` (brand icon+title, button groups, input icon+field, OTP slots on `sm:`), `gap-3` (file rows, completion headers, expiry controls), `gap-4` (dashboard header stack, upload status row, share metadata row), `gap-6` (`ShareCodeInput` internal vertical rhythm).
+- Flex gaps: `gap-1` (OTP slots on mobile), `gap-1.5` (share code actions), `gap-2` (brand icon+title, button groups, input icon+field, OTP slots on `sm:`), `gap-3` (file rows, completion headers, expiry controls), `gap-4` (dashboard header stack, upload status row, share metadata row), `gap-6` (`ShareCodeInput` internal vertical rhythm).
 
 ### Breakpoints & Mobile Behavior
 
@@ -112,8 +114,8 @@ Tailwind's default `sm:` (`640px`) breakpoint is the only breakpoint used across
 
 - **Horizontal overflow:** Guarded globally via `overflow-x: hidden` on `body` (`client/src/styles/app.css`).
 - **Dashboard header:** Stacks vertically on mobile (`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4`).
-- **Card padding:** Scales up at `sm:` (`p-8 sm:p-12`, `p-8 sm:p-10`, `p-6 sm:p-8`).
-- **OTP slots (`ShareCodeInput`):** Compact on narrow phones (`h-12 w-9 text-lg gap-1.5`) and slightly larger at `sm:` (`sm:h-14 sm:w-11 sm:text-xl sm:gap-2`). **Narrow-mobile clipping note:** 8 slots × `w-9` (`36px`) + 7 × `gap-1.5` (`6px`) = **`330px`** for the OTP row alone (`380px` standalone with `p-6` + `2px` border); inside `SharePage` (`px-4` + `GlassCard` `p-8` + `ShareCodeInput` `p-6` + borders), only **`212px`** remains at `360px`, so narrow mobile viewports clip (track for mobile polish in Phase 4 when touching `SharePage.jsx`).
+- **Card padding:** Scales up at `sm:` (`p-8 sm:p-12`, `p-4 sm:p-10`, `p-3 sm:p-8`, `p-6 sm:p-8`).
+- **OTP slots (`ShareCodeInput`):** Uses the original flex row (`flex items-center justify-center gap-1 sm:gap-2` / `flex items-center gap-1 sm:gap-2`) with `h-11 w-7 sm:h-14 sm:w-11` slots (`text-base sm:text-xl`) inside `ShareCodeInput`'s `max-w-lg p-3 sm:p-8` inner box and `SharePage`'s `max-w-xl p-4 sm:p-10` `GlassCard`, so all 8 slots fit with no clipping at `360px` or desktop (`≥640px`).
 - **Truncation:** Long filenames and share codes use `min-w-0` + `truncate` (`DashboardPage.jsx`, `SharePage.jsx`) with `max-w-[120px]` on share codes inside file rows.
 
 ---
@@ -135,7 +137,7 @@ Tailwind's default `sm:` (`640px`) breakpoint is the only breakpoint used across
 |---|---|---|
 | `GlassCard` / `ShareCodeInput` container | `rounded-2xl` | `border border-border bg-gradient-to-b from-card to-card/60 backdrop-blur-xl overflow-hidden` |
 | Dropzone | `rounded-2xl` | `border-2 border-dashed`; active: `border-primary bg-primary/5`; idle: `border-border bg-muted/30 hover:border-primary/50` |
-| `GlowButton` / inputs / OTP slots / file rows / completion & ready banners (`DashboardPage`, `SharePage`) | `rounded-xl` | Inputs/rows: `border border-border bg-muted/30`; OTP active: `border-primary bg-primary/5`; emerald banners: `border-emerald-500/20 bg-emerald-500/10` |
+| `GlowButton` / inputs / OTP slots / file rows / completion & ready banners (`DashboardPage`, `SharePage`) | `rounded-xl` | Form inputs (`LoginPage`, `DashboardPage` share-link input): `border border-border bg-surface`; idle OTP slots & rows: `border border-border bg-muted/30`; OTP active: `border-primary bg-primary/5`; emerald banners: `border-emerald-500/20 bg-emerald-500/10` |
 | Expiry pills / rose error alert banners (`LoginPage`, `DashboardPage`) | `rounded-lg` | Selected pill: `bg-primary text-primary-foreground`; unselected: `bg-muted/30 text-muted-foreground hover:bg-muted/50`; rose error banners: `border-rose-500/20 bg-rose-500/10 text-rose-400` |
 | Status badges / inline copy buttons | `rounded` | `ready`: emerald tint; `uploading`: primary tint; other: `bg-muted/50 border-border/30` |
 | Progress track/bar, sphere frame, orbiting rings, icon badge | `rounded-full` | Track: `bg-muted/30 h-2`; fill: `bg-primary h-2`; verification badge: `backdrop-blur-sm bg-background/40` |
@@ -207,8 +209,8 @@ Tailwind's default `sm:` (`640px`) breakpoint is the only breakpoint used across
 - **`input-otp` styling (`ShareCodeInput.jsx`):**
   - Uses `<OTPInput maxLength={8} pattern={REGEXP_ONLY_DIGITS_AND_CHARS} />` with custom `render` prop rendering 8 `OTPSlot` divs.
   - Uppercases input via `onChange`, triggers `onComplete` automatically at length 8.
-  - Container classes: `flex items-center justify-center gap-1.5 sm:gap-2`.
-  - Slot states: idle (`border-border bg-muted/30 text-muted-foreground`), active (`border-primary bg-primary/5 text-foreground`), success (`border-emerald-500 bg-emerald-500/10 text-emerald-400`), error (`border-rose-500 bg-rose-500/10 text-rose-400`).
+  - Container classes: `flex items-center justify-center gap-1 sm:gap-2` with slot wrapper `flex items-center gap-1 sm:gap-2` inside `max-w-lg p-3 sm:p-8`.
+  - Slot classes: `h-11 w-7 sm:h-14 sm:w-11` (`text-base sm:text-xl`); states: idle (`border-border bg-muted/30 text-muted-foreground`), active (`border-primary bg-primary/5 text-foreground`), success (`border-emerald-500 bg-emerald-500/10 text-emerald-400`), error (`border-rose-500 bg-rose-500/10 text-rose-400`).
 
 ---
 
@@ -231,7 +233,7 @@ Tailwind's default `sm:` (`640px`) breakpoint is the only breakpoint used across
 |---|---|---|---|
 | `LoginPage` | [`client/src/pages/LoginPage.jsx`](client/src/pages/LoginPage.jsx) | `/login` | Centered `max-w-md` `GlassCard` with `Mail` brand header, dimmed `ParticleSphere` (`w-12 h-12 opacity-60`), login/register mode toggle, email/password inputs with leading icons, error alert banner, primary submit `GlowButton`, and divider + ghost `GlowButton` linking to `/share`. |
 | `DashboardPage` | [`client/src/pages/DashboardPage.jsx`](client/src/pages/DashboardPage.jsx) | `/` (auth-guarded) | Top-aligned `max-w-3xl` `GlassCard` containing: responsive header (brand, signed-in email, Share code + Log out buttons), optional error banner, nested upload `GlassCard` (dashed drag-and-drop zone, hidden `<input type="file">`, expiry pill selector `1h`/`24h`/`72h`/`7d`, progress bar with `ParticleSphere` & cancel button, upload error banner, emerald completion card with share link copy), and nested "My files" `GlassCard` (empty state with `ParticleSphere` or animated file rows with `Lock` icon, size, status badge, share code, copy button, expiry date, abort/delete buttons). |
-| `SharePage` | [`client/src/pages/SharePage.jsx`](client/src/pages/SharePage.jsx) | `/share`, `/s/:code` | Centered `max-w-md` column with `ArrowLeft` Back link above `GlassCard` containing `Share2` header, `ShareCodeInput`, and (on `status === 'success'`) emerald metadata card (file name, size, expiry, share code + copy feedback toggle, full-width primary download `GlowButton` with `loading` spinner, inline error text). |
+| `SharePage` | [`client/src/pages/SharePage.jsx`](client/src/pages/SharePage.jsx) | `/share`, `/s/:code` | Centered `max-w-xl` column with `ArrowLeft` Back link above `GlassCard` (`max-w-xl p-4 sm:p-10`) containing `Share2` header, `ShareCodeInput`, and (on `status === 'success'`) emerald metadata card (file name, size, expiry, share code + copy feedback toggle, full-width primary download `GlowButton` with `loading` spinner, inline error text). |
 
 ---
 
