@@ -14,7 +14,7 @@ import {
 import { GlassCard } from '@/components/ui/GlassCard';
 import { GlowButton, PageShell } from '@/components/ui/MotionPrimitives';
 import { ParticleSphere } from '@/components/ui/ParticleSphere';
-import { cn } from '@/lib/utils';
+import { cn, copyToClipboard } from '@/lib/utils';
 import {
   formatBytes,
   uploadFile,
@@ -47,13 +47,17 @@ export default function DashboardPage({ user, onLogout }) {
   const [expiresInHours, setExpiresInHours] = useState(24);
   const [dragActive, setDragActive] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [copiedKey, setCopiedKey] = useState(null);
   const uploadControllerRef = useRef(null);
   const activeFileIdRef = useRef(null);
   const fileInputRef = useRef(null);
+  const copyTimerRef = useRef(null);
 
   useEffect(() => {
     loadFiles();
   }, []);
+
+  useEffect(() => () => clearTimeout(copyTimerRef.current), []);
 
   const loadFiles = async () => {
     try {
@@ -164,8 +168,15 @@ export default function DashboardPage({ user, onLogout }) {
     }
   };
 
-  const handleCopy = async (code) => {
-    await navigator.clipboard.writeText(`${window.location.origin}/s/${code}`);
+  const triggerCopy = async (text, key) => {
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopiedKey(key);
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedKey(null), 2000);
+    } else {
+      setError('Could not copy to clipboard');
+    }
   };
 
   const handleLogout = async () => {
@@ -320,24 +331,30 @@ export default function DashboardPage({ user, onLogout }) {
                     variant="primary"
                     size="sm"
                     onClick={() =>
-                      navigator.clipboard.writeText(
-                        window.location.origin + '/s/' + completedFile.share_code
+                      triggerCopy(
+                        `${window.location.origin}/s/${completedFile.share_code}`,
+                        'banner-link'
                       )
                     }
                   >
-                    <Copy className="w-4 h-4" /> Copy link
+                    {copiedKey === 'banner-link' ? (
+                      <>
+                        <Check className="w-4 h-4" /> Copied!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4" /> Copy link
+                      </>
+                    )}
                   </GlowButton>
                 </div>
               </div>
             )}
           </GlassCard>
 
-          <GlassCard>
-            <div className="flex items-center justify-between mb-6">
+          <GlassCard className="p-6 sm:p-8">
+            <div className="mb-6">
               <h3 className="text-lg font-semibold text-foreground">My files</h3>
-              <span className="text-xs text-muted-foreground">
-                {files.length} file{files.length !== 1 ? 's' : ''}
-              </span>
             </div>
 
             {files.length === 0 ? (
@@ -355,22 +372,30 @@ export default function DashboardPage({ user, onLogout }) {
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
-                    className="flex items-center justify-between gap-3 p-3 rounded-xl border border-border bg-muted/30"
+                    className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-3.5 sm:p-4 rounded-xl border border-border bg-muted/30"
                   >
-                    <div className="flex items-center gap-3 flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <Lock className="w-4 h-4 text-muted-foreground" />
-                        <span className="truncate text-sm text-foreground">{file.name}</span>
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <Lock className="w-4 h-4 text-muted-foreground shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-foreground" title={file.name}>
+                          {file.name}
+                        </p>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                          <span>{formatBytes(file.size)}</span>
+                          {file.expires_at && (
+                            <>
+                              <span aria-hidden="true">•</span>
+                              <span>Expires {new Date(file.expires_at).toLocaleDateString()}</span>
+                            </>
+                          )}
+                        </div>
                       </div>
-                      <p className="text-xs text-muted-foreground truncate">
-                        {formatBytes(file.size)}
-                      </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0 sm:justify-end">
                       <span
                         className={cn(
-                          'px-2 py-0.5 rounded text-xs font-mono',
+                          'px-2 py-0.5 rounded text-xs font-mono shrink-0',
                           file.status === 'ready'
                             ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                             : file.status === 'uploading'
@@ -382,20 +407,22 @@ export default function DashboardPage({ user, onLogout }) {
                       </span>
 
                       {file.share_code && (
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-mono text-foreground truncate max-w-[120px]">
+                        <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-1">
+                          <span className="text-xs font-mono text-foreground tracking-wide">
                             {file.share_code}
                           </span>
                           <button
-                            onClick={() => handleCopy(file.share_code)}
-                            className="p-1.5 rounded hover:bg-muted/50 text-muted-foreground"
-                            title="Copy link"
+                            type="button"
+                            onClick={() => triggerCopy(file.share_code, `code-${file.id}`)}
+                            className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+                            title="Copy share code"
                           >
-                            <Copy className="w-3 h-3" />
+                            {copiedKey === `code-${file.id}` ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
                           </button>
-                          <span className="text-xs text-muted-foreground">
-                            {file.expires_at ? new Date(file.expires_at).toLocaleDateString() : '—'}
-                          </span>
                         </div>
                       )}
 

@@ -6,6 +6,7 @@ import { GlassCard } from '@/components/ui/GlassCard';
 import { GlowButton, PageShell } from '@/components/ui/MotionPrimitives';
 import { ShareCodeInput } from '@/components/ui/ShareCodeInput';
 import { lookupShareCode, getDownloadLink } from '@/api/client';
+import { copyToClipboard } from '@/lib/utils';
 import { formatBytes } from '@/utils/upload';
 
 export default function SharePage() {
@@ -70,11 +71,11 @@ export default function SharePage() {
   }, [lookup]);
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(`${window.location.origin}/s/${code}`);
+    const ok = await copyToClipboard(`${window.location.origin}/s/${code}`);
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
+    } else {
       setErrorMessage('Could not copy link to clipboard.');
     }
   };

@@ -97,7 +97,7 @@ https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=J
 | View | Outer Wrapper | Card Width & Padding |
 |---|---|---|
 | `LoginPage` | `flex min-h-screen flex-col items-center justify-center px-4` | `GlassCard`: `w-full max-w-md p-8 sm:p-12` |
-| `DashboardPage` | `flex min-h-screen flex-col items-center justify-start pt-8 px-4` | Outer `GlassCard`: `w-full max-w-3xl p-8 sm:p-12`<br>Upload `GlassCard`: `mb-8 p-6 sm:p-8`<br>My files `GlassCard`: *(currently no padding class — note for future cleanup)* |
+| `DashboardPage` | `flex min-h-screen flex-col items-center justify-start pt-8 px-4` | Outer `GlassCard`: `w-full max-w-3xl p-8 sm:p-12`<br>Upload `GlassCard`: `mb-8 p-6 sm:p-8`<br>My files `GlassCard`: `p-6 sm:p-8` (matching "Upload a file"; no file-count badge) |
 | `SharePage` | `flex min-h-screen flex-col items-center justify-center px-4 py-12` | Back link container: `w-full max-w-xl mb-4`<br>`GlassCard`: `w-full max-w-xl p-4 sm:p-10` |
 | `ShareCodeInput` | Centered inside page card | `w-full max-w-lg mx-auto p-3 sm:p-8` |
 | Loading / Logout states | `min-h-screen flex items-center justify-center` | Centered text |
@@ -116,7 +116,7 @@ Tailwind's default `sm:` (`640px`) breakpoint is the only breakpoint used across
 - **Dashboard header:** Stacks vertically on mobile (`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4`).
 - **Card padding:** Scales up at `sm:` (`p-8 sm:p-12`, `p-4 sm:p-10`, `p-3 sm:p-8`, `p-6 sm:p-8`).
 - **OTP slots (`ShareCodeInput`):** Uses the original flex row (`flex items-center justify-center gap-1 sm:gap-2` / `flex items-center gap-1 sm:gap-2`) with `h-11 w-7 sm:h-14 sm:w-11` slots (`text-base sm:text-xl`) inside `ShareCodeInput`'s `max-w-lg p-3 sm:p-8` inner box and `SharePage`'s `max-w-xl p-4 sm:p-10` `GlassCard`, so all 8 slots fit with no clipping at `360px` or desktop (`≥640px`).
-- **Truncation:** Long filenames and share codes use `min-w-0` + `truncate` (`DashboardPage.jsx`, `SharePage.jsx`) with `max-w-[120px]` on share codes inside file rows.
+- **Truncation:** Long filenames use `min-w-0` + `truncate` (`DashboardPage.jsx`, `SharePage.jsx`). `DashboardPage` file rows stack vertically below `sm:` with a two-line left column (`min-w-0` truncating filename + size/expiry subtitle) and a right-aligned `shrink-0` status/code-pill/actions group.
 
 ---
 
@@ -232,7 +232,7 @@ Tailwind's default `sm:` (`640px`) breakpoint is the only breakpoint used across
 | Page | File Path | Route(s) | Layout & Key Elements |
 |---|---|---|---|
 | `LoginPage` | [`client/src/pages/LoginPage.jsx`](client/src/pages/LoginPage.jsx) | `/login` | Centered `max-w-md` `GlassCard` with `Mail` brand header, dimmed `ParticleSphere` (`w-12 h-12 opacity-60`), login/register mode toggle, email/password inputs with leading icons, error alert banner, primary submit `GlowButton`, and divider + ghost `GlowButton` linking to `/share`. |
-| `DashboardPage` | [`client/src/pages/DashboardPage.jsx`](client/src/pages/DashboardPage.jsx) | `/` (auth-guarded) | Top-aligned `max-w-3xl` `GlassCard` containing: responsive header (brand, signed-in email, Share code + Log out buttons), optional error banner, nested upload `GlassCard` (dashed drag-and-drop zone, hidden `<input type="file">`, expiry pill selector `1h`/`24h`/`72h`/`7d`, progress bar with `ParticleSphere` & cancel button, upload error banner, emerald completion card with share link copy), and nested "My files" `GlassCard` (empty state with `ParticleSphere` or animated file rows with `Lock` icon, size, status badge, share code, copy button, expiry date, abort/delete buttons). |
+| `DashboardPage` | [`client/src/pages/DashboardPage.jsx`](client/src/pages/DashboardPage.jsx) | `/` (auth-guarded) | Top-aligned `max-w-3xl` `GlassCard` containing: responsive header (brand, signed-in email, Share code + Log out buttons), optional error banner, nested upload `GlassCard` (dashed drag-and-drop zone, hidden `<input type="file">`, expiry pill selector `1h`/`24h`/`72h`/`7d`, progress bar with `ParticleSphere` & cancel button, upload error banner, emerald completion card with share link copy), and nested "My files" `GlassCard` (empty state with `ParticleSphere` or responsive animated file rows that stack vertically below `sm:`: two-line left column with `Lock` icon, `min-w-0` truncating filename, and size/expiry subtitle; right-aligned `shrink-0` status badge, `bg-surface` share-code pill with copy button, and abort/delete buttons). |
 | `SharePage` | [`client/src/pages/SharePage.jsx`](client/src/pages/SharePage.jsx) | `/share`, `/s/:code` | Centered `max-w-xl` column with `ArrowLeft` Back link above `GlassCard` (`max-w-xl p-4 sm:p-10`) containing `Share2` header, `ShareCodeInput`, and (on `status === 'success'`) emerald metadata card (file name, size, expiry, share code + copy feedback toggle, full-width primary download `GlowButton` with `loading` spinner, inline error text). |
 
 ---
@@ -247,4 +247,4 @@ Tailwind's default `sm:` (`640px`) breakpoint is the only breakpoint used across
    - **`GlowButton` unhandled `size="sm"` prop:** `DashboardPage.jsx` passes `size="sm"` to `GlowButton`, which is not destructured in `MotionPrimitives.jsx` and leaks onto the `<motion.button>` DOM element.
    - **Fragile DOM selector:** `DashboardPage.jsx` triggers the hidden file input via `document.querySelector('input[type=file]').click()` instead of a React `useRef`.
    - **`formatBytes` `BIGINT` string coercion:** `formatBytes(bytes)` in `client/src/utils/upload.js` checks `bytes === 0` strictly without coercing PostgreSQL `BIGINT` strings (e.g., `"0"` returns `NaN undefined`). `SharePage.jsx` works around this with `Number(file.size)`, while `DashboardPage.jsx` passes `file.size` directly.
-   - *(Also observed, non-blocking: `App.jsx` uses raw `axios` instead of `@/api/client`; `DashboardPage.jsx` imports unused `PART_SIZE` and omits padding classes on the "My files" `GlassCard`; `GlassCard.jsx` uses non-default Tailwind opacity `bg-white/4`.)*
+   - *(Also observed, non-blocking: `App.jsx` uses raw `axios` instead of `@/api/client`; `DashboardPage.jsx` imports unused `PART_SIZE`; `GlassCard.jsx` uses non-default Tailwind opacity `bg-white/4`.)*
