@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import session from 'express-session';
+import bcrypt from 'bcryptjs';
 
 import { getCookieOptions } from '../src/config/cookies.js';
 import { codeLookupLimiter } from '../src/middleware/rateLimit.js';
@@ -366,5 +367,324 @@ describe('direct startup environment validation', () => {
     });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /FATAL: SESSION_SECRET/);
+  });
+});
+
+function createMockAuthPool(initialUsers = []) {
+  const usersByEmail = new Map();
+  const usersById = new Map();
+  let nextId = 1;
+  let forceInsertRaceEmail = null;
+
+  for (const user of initialUsers) {
+    const record = {
+      id: user.id ?? `user-${nextId++}`,
+      email: user.email,
+      password_hash: user.password_hash,
+      created_at: user.created_at ?? new Date().toISOString(),
+    };
+    usersByEmail.set(record.email, record);
+    usersById.set(record.id, record);
+  }
+
+  return {
+    setForceInsertRaceEmail(email) {
+      forceInsertRaceEmail = email;
+    },
+    async query(sql, params = []) {
+      const normalized = sql.replace(/\s+/g, ' ').trim();
+
+      if (normalized === 'SELECT id FROM users WHERE email = $1') {
+        const email = params[0];
+        if (forceInsertRaceEmail === email) {
+          return { rows: [] };
+        }
+        const existing = usersByEmail.get(email);
+        return { rows: existing ? [{ id: existing.id }] : [] };
+      }
+
+      if (
+        normalized ===
+        'INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id, email, created_at'
+      ) {
+        const [email, passwordHash] = params;
+        if (usersByEmail.has(email) || forceInsertRaceEmail === email) {
+          const dupErr = new Error('duplicate key value violates unique constraint');
+          dupErr.code = '23505';
+          throw dupErr;
+        }
+        const record = {
+          id: `user-${nextId++}`,
+          email,
+          password_hash: passwordHash,
+          created_at: new Date().toISOString(),
+        };
+        usersByEmail.set(email, record);
+        usersById.set(record.id, record);
+        return {
+          rows: [{ id: record.id, email: record.email, created_at: record.created_at }],
+        };
+      }
+
+      if (normalized === 'SELECT id, email, password_hash FROM users WHERE email = $1') {
+        const user = usersByEmail.get(params[0]);
+        return {
+          rows: user
+            ? [{ id: user.id, email: user.email, password_hash: user.password_hash }]
+            : [],
+        };
+      }
+
+      if (normalized === 'SELECT id, email, created_at FROM users WHERE id = $1') {
+        const user = usersById.get(params[0]);
+        return {
+          rows: user
+            ? [{ id: user.id, email: user.email, created_at: user.created_at }]
+            : [],
+        };
+      }
+
+      throw new Error(`Unexpected SQL query in mock auth pool: ${normalized}`);
+    },
+  };
+}
+
+function extractSessionCookie(res) {
+  const setCookie = res.headers.get('set-cookie');
+  if (!setCookie) return null;
+  return setCookie.split(';')[0];
+}
+
+describe('auth session lifecycle and regeneration safety', () => {
+  let server;
+  let baseUrl;
+  let mockPool;
+  let ipCounter = 1;
+
+  const nextIp = () => `10.9.0.${ipCounter++}`;
+  const userBEmail = 'user-b@example.com';
+  const userBPassword = 'PasswordB123!';
+
+  before(async () => {
+    const userBHash = await bcrypt.hash(userBPassword, 4);
+    mockPool = createMockAuthPool([
+      {
+        id: 'user-b-id',
+        email: userBEmail,
+        password_hash: userBHash,
+      },
+    ]);
+
+    const app = createApp({
+      sessionStore: new session.MemoryStore(),
+      sessionSecret: 'test-secret',
+      isProduction: false,
+      dbPool: mockPool,
+    });
+    ({ server, baseUrl } = await startServer(app));
+  });
+
+  after(async () => {
+    if (server) {
+      await closeServer(server);
+    }
+  });
+
+  afterEach(() => {
+    mockPool.setForceInsertRaceEmail(null);
+  });
+
+  it('registers User A, invalidates User A on logout, and isolates User B login session', async () => {
+    const registerRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-forwarded-for': nextIp(),
+      },
+      body: JSON.stringify({ email: 'user-a@example.com', password: 'PasswordA123!' }),
+    });
+    assert.equal(registerRes.status, 201);
+    const registerData = await registerRes.json();
+    assert.equal(registerData.user.email, 'user-a@example.com');
+    const userACookie = extractSessionCookie(registerRes);
+    assert.ok(userACookie, 'Expected session cookie from register');
+
+    const meARes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { cookie: userACookie },
+    });
+    assert.equal(meARes.status, 200);
+    const meAData = await meARes.json();
+    assert.equal(meAData.user.id, registerData.user.id);
+    assert.equal(meAData.user.email, 'user-a@example.com');
+
+    const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { cookie: userACookie },
+    });
+    assert.equal(logoutRes.status, 200);
+    assert.deepEqual(await logoutRes.json(), { success: true });
+
+    const meAfterLogoutRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { cookie: userACookie },
+    });
+    assert.equal(meAfterLogoutRes.status, 401);
+
+    const loginBRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-forwarded-for': nextIp(),
+      },
+      body: JSON.stringify({ email: userBEmail, password: userBPassword }),
+    });
+    assert.equal(loginBRes.status, 200);
+    const loginBData = await loginBRes.json();
+    assert.equal(loginBData.user.id, 'user-b-id');
+    assert.equal(loginBData.user.email, userBEmail);
+    const userBCookie = extractSessionCookie(loginBRes);
+    assert.ok(userBCookie, 'Expected session cookie from login');
+    assert.notEqual(userBCookie, userACookie);
+
+    const meBRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { cookie: userBCookie },
+    });
+    assert.equal(meBRes.status, 200);
+    const meBData = await meBRes.json();
+    assert.equal(meBData.user.id, 'user-b-id');
+    assert.equal(meBData.user.email, userBEmail);
+
+    const staleMeARes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { cookie: userACookie },
+    });
+    assert.equal(staleMeARes.status, 401);
+  });
+
+  it('preserves existing session when duplicate registration returns 409 (including 23505 race)', async () => {
+    const email = 'user-a-dup@example.com';
+    const registerRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-forwarded-for': nextIp(),
+      },
+      body: JSON.stringify({ email, password: 'PasswordA123!' }),
+    });
+    assert.equal(registerRes.status, 201);
+    const { user: userA } = await registerRes.json();
+    const userACookie = extractSessionCookie(registerRes);
+    assert.ok(userACookie);
+
+    // Duplicate detected by SELECT before INSERT
+    const dupRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: userACookie,
+        'x-forwarded-for': nextIp(),
+      },
+      body: JSON.stringify({ email, password: 'AnotherPassword123!' }),
+    });
+    assert.equal(dupRes.status, 409);
+    assert.deepEqual(await dupRes.json(), { error: 'Email already registered' });
+
+    const meAfterDup = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { cookie: userACookie },
+    });
+    assert.equal(meAfterDup.status, 200);
+    const meAfterDupData = await meAfterDup.json();
+    assert.equal(meAfterDupData.user.id, userA.id);
+    assert.equal(meAfterDupData.user.email, userA.email);
+
+    // Simulate race: SELECT returns empty, INSERT throws 23505
+    mockPool.setForceInsertRaceEmail(email);
+    const raceRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: userACookie,
+        'x-forwarded-for': nextIp(),
+      },
+      body: JSON.stringify({ email, password: 'AnotherPassword123!' }),
+    });
+    assert.equal(raceRes.status, 409);
+    assert.deepEqual(await raceRes.json(), { error: 'Email already registered' });
+
+    const meAfterRace = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { cookie: userACookie },
+    });
+    assert.equal(meAfterRace.status, 200);
+    const meAfterRaceData = await meAfterRace.json();
+    assert.equal(meAfterRaceData.user.id, userA.id);
+    assert.equal(meAfterRaceData.user.email, userA.email);
+  });
+
+  it('rotates session when switching directly from User A to User B without logout and preserves User A on failed login', async () => {
+    const email = 'user-a-direct@example.com';
+    const registerRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-forwarded-for': nextIp(),
+      },
+      body: JSON.stringify({ email, password: 'PasswordA123!' }),
+    });
+    assert.equal(registerRes.status, 201);
+    const { user: userA } = await registerRes.json();
+    const userACookie = extractSessionCookie(registerRes);
+    assert.ok(userACookie);
+
+    // Failed login (401) while holding User A's cookie must preserve User A's session
+    const failedLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: userACookie,
+        'x-forwarded-for': nextIp(),
+      },
+      body: JSON.stringify({ email: userBEmail, password: 'WrongPassword123!' }),
+    });
+    assert.equal(failedLoginRes.status, 401);
+    assert.deepEqual(await failedLoginRes.json(), { error: 'Invalid credentials' });
+
+    const meAfterFailedLogin = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { cookie: userACookie },
+    });
+    assert.equal(meAfterFailedLogin.status, 200);
+    const meAfterFailedData = await meAfterFailedLogin.json();
+    assert.equal(meAfterFailedData.user.id, userA.id);
+    assert.equal(meAfterFailedData.user.email, userA.email);
+
+    // Direct login as User B while holding User A's cookie (no /logout)
+    const switchLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: userACookie,
+        'x-forwarded-for': nextIp(),
+      },
+      body: JSON.stringify({ email: userBEmail, password: userBPassword }),
+    });
+    assert.equal(switchLoginRes.status, 200);
+    const switchLoginData = await switchLoginRes.json();
+    assert.equal(switchLoginData.user.id, 'user-b-id');
+    assert.equal(switchLoginData.user.email, userBEmail);
+    const userBCookie = extractSessionCookie(switchLoginRes);
+    assert.ok(userBCookie);
+    assert.notEqual(userBCookie, userACookie);
+
+    // User B's new session works
+    const meBRes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { cookie: userBCookie },
+    });
+    assert.equal(meBRes.status, 200);
+    const meBData = await meBRes.json();
+    assert.equal(meBData.user.id, 'user-b-id');
+    assert.equal(meBData.user.email, userBEmail);
+
+    // User A's old cookie is immediately invalidated
+    const oldMeARes = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { cookie: userACookie },
+    });
+    assert.equal(oldMeARes.status, 401);
   });
 });

@@ -28,7 +28,6 @@ import {
 const EXPIRY_OPTIONS = [
   { label: '1 hour', value: 1 },
   { label: '24 hours (default)', value: 24 },
-  { label: '72 hours', value: 72 },
   { label: '7 days', value: 168 },
 ];
 
@@ -52,6 +51,15 @@ export default function DashboardPage({ user, onLogout }) {
   const activeFileIdRef = useRef(null);
   const fileInputRef = useRef(null);
   const copyTimerRef = useRef(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      uploadControllerRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     loadFiles();
@@ -61,13 +69,15 @@ export default function DashboardPage({ user, onLogout }) {
 
   const loadFiles = async () => {
     try {
-      setLoading(true);
+      if (isMountedRef.current) setLoading(true);
       const data = await listFiles();
+      if (!isMountedRef.current) return;
       setFiles(data);
     } catch (err) {
+      if (!isMountedRef.current || err?.response?.status === 401) return;
       setError('Failed to load files');
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) setLoading(false);
     }
   };
 
@@ -95,6 +105,10 @@ export default function DashboardPage({ user, onLogout }) {
   };
 
   const startUpload = async (file) => {
+    if (file.size <= 0) {
+      setUploadError('File cannot be empty (0 bytes)');
+      return;
+    }
     if (file.size > 500 * 1024 * 1024) {
       setUploadError('File must be 500 MB or smaller');
       return;
@@ -111,22 +125,26 @@ export default function DashboardPage({ user, onLogout }) {
       const upload = await uploadFile({
         file,
         expiresInHours,
-        onProgress: setUploadProgress,
+        onProgress: (pct) => {
+          if (isMountedRef.current) setUploadProgress(pct);
+        },
         onInit: (fileRecord) => {
           activeFileIdRef.current = fileRecord?.id || null;
         },
         signal: uploadControllerRef.current.signal,
       });
+      if (!isMountedRef.current) return;
       setCompletedFile(upload.file);
       loadFiles();
     } catch (err) {
+      if (!isMountedRef.current || err?.response?.status === 401) return;
       if (err.name === 'AbortError') {
         setUploadError('Upload cancelled');
       } else {
         setUploadError(err.response?.data?.error || err.message || 'Upload failed');
       }
     } finally {
-      setUploading(false);
+      if (isMountedRef.current) setUploading(false);
       activeFileIdRef.current = null;
       uploadControllerRef.current = null;
     }
@@ -142,7 +160,7 @@ export default function DashboardPage({ user, onLogout }) {
     if (fileId) {
       try {
         await abortUpload(fileId);
-        loadFiles();
+        if (isMountedRef.current) loadFiles();
       } catch {
         // Ignore abort cleanup errors if already cancelled/deleted
       }
@@ -152,8 +170,9 @@ export default function DashboardPage({ user, onLogout }) {
   const handleAbort = async (fileId) => {
     try {
       await abortUpload(fileId);
-      loadFiles();
+      if (isMountedRef.current) loadFiles();
     } catch (err) {
+      if (!isMountedRef.current || err?.response?.status === 401) return;
       setError('Failed to abort upload');
     }
   };
@@ -162,18 +181,22 @@ export default function DashboardPage({ user, onLogout }) {
     if (!window.confirm('Delete this file? This cannot be undone.')) return;
     try {
       await deleteFile(fileId);
-      loadFiles();
+      if (isMountedRef.current) loadFiles();
     } catch (err) {
+      if (!isMountedRef.current || err?.response?.status === 401) return;
       setError('Failed to delete file');
     }
   };
 
   const triggerCopy = async (text, key) => {
     const ok = await copyToClipboard(text);
+    if (!isMountedRef.current) return;
     if (ok) {
       setCopiedKey(key);
       clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => setCopiedKey(null), 2000);
+      copyTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) setCopiedKey(null);
+      }, 2000);
     } else {
       setError('Could not copy to clipboard');
     }
@@ -184,9 +207,10 @@ export default function DashboardPage({ user, onLogout }) {
     try {
       await onLogout();
     } catch (err) {
+      if (!isMountedRef.current || err?.response?.status === 401) return;
       setError('Logout failed');
     } finally {
-      setLoggingOut(false);
+      if (isMountedRef.current) setLoggingOut(false);
     }
   };
 

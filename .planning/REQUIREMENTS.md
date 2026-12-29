@@ -16,11 +16,11 @@ Requirements for v1 release. Each maps to a Vertical MVP roadmap phase.
 
 ### Verified Multipart Upload
 
-- [ ] **UPLD-01**: Browser slices files into `8 MiB` chunks (never loading the full file into memory) and computes each chunk's MD5 (`spark-md5`), rejecting empty (`0`-byte) files and files over `500 MiB` (`500 × 1024 × 1024` bytes) with clear messages.
-- [ ] **UPLD-02**: `POST /api/files/init` accepts file metadata, part MD5 manifest, expiry (`1h`, `24h` default, `7d`), and idempotency key; repeated start requests with the same `(owner_id, idempotency_key)` return the existing upload without creating duplicates.
-- [ ] **UPLD-03**: `POST /api/files/:id/part-url` signs `UploadPartCommand` URLs enforcing both `Content-MD5` and `Content-Length` so corrupted or oversized part uploads are rejected by Backblaze B2.
-- [ ] **UPLD-04**: Every route accepting a file/upload ID enforces ownership (`AND owner_id = $2`) and returns HTTP `404` for missing or unauthorized IDs; late part-URL/part-record requests on non-`uploading` files are rejected.
-- [ ] **UPLD-05**: Upload completion (`POST /api/files/:id/complete`) atomically transitions `uploading → completing → ready` via a conditional DB update, verifies contiguous parts and B2 object size (`HeadObject`), handles duplicate/concurrent completion calls with one code, and repairs status if the server crashed mid-completion.
+- [x] **UPLD-01**: Browser slices files into `8 MiB` chunks (never loading the full file into memory) and computes each chunk's MD5 (`spark-md5`), rejecting empty (`0`-byte) files and files over `500 MiB` (`500 × 1024 × 1024` bytes) with clear messages.
+- [x] **UPLD-02**: `POST /api/files/init` accepts file metadata, part MD5 manifest, expiry (`1h`, `24h` default, `7d`), and idempotency key; repeated start requests with the same `(owner_id, idempotency_key)` return the existing upload without creating duplicates.
+- [x] **UPLD-03**: `POST /api/files/:id/part-url` signs `UploadPartCommand` URLs enforcing both `Content-MD5` and `Content-Length` so corrupted or oversized part uploads are rejected by Backblaze B2.
+- [x] **UPLD-04**: Every route accepting a file/upload ID enforces ownership (`AND owner_id = $2`) and returns HTTP `404` for missing or unauthorized IDs; late part-URL/part-record requests on non-`uploading` files are rejected.
+- [x] **UPLD-05**: Upload completion (`POST /api/files/:id/complete`) atomically transitions `uploading → completing → ready` via a conditional DB update, verifies contiguous parts and B2 object size (`HeadObject`), handles duplicate/concurrent completion calls with one code, and repairs status if the server crashed mid-completion.
 
 ### Progress, Retry & Resume
 
@@ -82,11 +82,11 @@ Which phases cover which requirements. Updated during roadmap creation.
 | FOUND-02 | Phase 1 | Complete |
 | FOUND-03 | Phase 1 | Complete |
 | FOUND-04 | Phase 1 | Complete |
-| UPLD-01 | Phase 2 | Pending |
-| UPLD-02 | Phase 2 | Pending |
-| UPLD-03 | Phase 2 | Pending |
-| UPLD-04 | Phase 2 | Pending |
-| UPLD-05 | Phase 2 | Pending |
+| UPLD-01 | Phase 2 | Complete |
+| UPLD-02 | Phase 2 | Complete |
+| UPLD-03 | Phase 2 | Complete |
+| UPLD-04 | Phase 2 | Complete |
+| UPLD-05 | Phase 2 | Complete |
 | RESM-01 | Phase 3 | Pending |
 | RESM-02 | Phase 3 | Pending |
 | RESM-03 | Phase 3 | Pending |

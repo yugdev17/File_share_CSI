@@ -2,366 +2,713 @@ import express from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { pool } from '../config/db.js';
 import { requireAuth } from '../middleware/auth.js';
-import { createMultipartUpload, getUploadPartUrl, completeMultipartUpload, abortMultipartUpload, deleteObject } from '../services/r2.js';
+import * as defaultStorage from '../services/r2.js';
 import { generateShareCode } from '../utils/shareCode.js';
-import { parsePositiveInt, parseFileId } from '../utils/validation.js';
+import {
+  PART_SIZE_BYTES,
+  MAX_FILE_SIZE_BYTES,
+  ALLOWED_EXPIRY_HOURS,
+  parsePositiveInt,
+  parseFileId,
+  normalizePartMd5,
+  validatePartsManifest,
+} from '../utils/validation.js';
 
-const router = express.Router();
+async function loadExistingIdempotentUpload(queryable, userId, idempotencyKey, cleanName, parsedSize, manifestParts) {
+  const existing = await queryable.query(
+    'SELECT id, name, size, mime_type, part_size, status, share_code, expires_at FROM files WHERE owner_id = $1 AND idempotency_key = $2',
+    [userId, idempotencyKey]
+  );
 
-// Apply requireAuth to all routes in this router
-router.use(requireAuth);
-
-/**
- * POST /api/files/init
- * Purpose: Start an upload and get an upload ID
- */
-router.post('/init', async (req, res) => {
-  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
-    return res.status(400).json({ error: 'Invalid request body' });
+  if (existing.rows.length === 0) {
+    return null;
   }
 
-  const { name, size, mimeType, partSize, idempotencyKey, expiresInHours = 24 } = req.body;
+  const file = existing.rows[0];
+  const partsRes = await queryable.query(
+    'SELECT part_number, size, md5, etag FROM parts WHERE file_id = $1 ORDER BY part_number ASC',
+    [file.id]
+  );
+  const existingParts = partsRes.rows;
 
-  // Validation
-  if (typeof name !== 'string') {
-    return res.status(400).json({ error: 'Valid file name is required (1-255 characters)' });
-  }
-  const cleanName = name.trim().replace(/[/\\]/g, '_'); // Strip path separators
-  if (!cleanName || cleanName.length > 255) {
-    return res.status(400).json({ error: 'Valid file name is required (1-255 characters)' });
-  }
+  const matchesFile =
+    file.name === cleanName &&
+    Number(file.size) === parsedSize &&
+    Number(file.part_size) === PART_SIZE_BYTES &&
+    existingParts.length === manifestParts.length;
 
-  const parsedSize = parsePositiveInt(size, { min: 1, max: 500 * 1024 * 1024 });
-  if (!parsedSize) {
-    return res.status(400).json({ error: 'Size must be between 1 byte and 500 MB' });
-  }
-
-  const parsedPartSize = parsePositiveInt(partSize, { min: 5 * 1024 * 1024, max: 100 * 1024 * 1024 });
-  if (!parsedPartSize) {
-    return res.status(400).json({ error: 'Part size must be between 5 MiB and 100 MiB' });
-  }
-
-  const hours = parsePositiveInt(expiresInHours, { min: 1, max: 168 });
-  if (!hours) {
-    return res.status(400).json({ error: 'Expiry must be between 1 and 168 hours' });
-  }
-
-  if (mimeType !== undefined && mimeType !== null && typeof mimeType !== 'string') {
-    return res.status(400).json({ error: 'Invalid mimeType' });
-  }
-
-  let normalizedIdempotencyKey = null;
-  if (idempotencyKey !== undefined && idempotencyKey !== null) {
-    if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 128) {
-      return res.status(400).json({ error: 'Invalid idempotencyKey' });
-    }
-    normalizedIdempotencyKey = idempotencyKey.trim();
-  }
-
-  const userId = req.session.userId;
-
-  try {
-    // Check for existing idempotency key
-    if (normalizedIdempotencyKey) {
-      const existing = await pool.query(
-        'SELECT id, name, size, mime_type, status, expires_at FROM files WHERE owner_id = $1 AND idempotency_key = $2',
-        [userId, normalizedIdempotencyKey]
+  const matchesParts =
+    matchesFile &&
+    manifestParts.every((part, idx) => {
+      const row = existingParts[idx];
+      return (
+        Number(row.part_number) === part.partNumber &&
+        Number(row.size) === part.size &&
+        row.md5 === part.md5
       );
-      if (existing.rows.length > 0) {
-        const file = existing.rows[0];
-        const partsRes = await pool.query(
-          'SELECT part_number, size, etag FROM parts WHERE file_id = $1 ORDER BY part_number ASC',
-          [file.id]
-        );
-        return res.json({ file, uploadedParts: partsRes.rows });
+    });
+
+  if (!matchesParts) {
+    return { conflict: true };
+  }
+
+  return {
+    file,
+    parts: existingParts,
+    uploadedParts: existingParts.filter((p) => Boolean(p.etag)),
+  };
+}
+
+function isNotFoundStorageError(err) {
+  return (
+    err?.name === 'NotFound' ||
+    err?.name === 'NoSuchKey' ||
+    err?.Code === 'NotFound' ||
+    err?.Code === 'NoSuchKey' ||
+    err?.$metadata?.httpStatusCode === 404
+  );
+}
+
+function isNoSuchUploadError(err) {
+  return (
+    err?.name === 'NoSuchUpload' ||
+    err?.Code === 'NoSuchUpload' ||
+    /NoSuchUpload/i.test(err?.message || '')
+  );
+}
+
+function verifyCompleteParts(partsRows, file) {
+  const expectedPartSize = Number(file.part_size || PART_SIZE_BYTES);
+  const expectedTotalSize = Number(file.size);
+  if (
+    !Number.isSafeInteger(expectedPartSize) ||
+    expectedPartSize < 1 ||
+    !Number.isSafeInteger(expectedTotalSize) ||
+    expectedTotalSize < 1
+  ) {
+    return false;
+  }
+
+  const expectedCount = Math.ceil(expectedTotalSize / expectedPartSize);
+  if (partsRows.length !== expectedCount) {
+    return false;
+  }
+
+  let totalSize = 0;
+  for (let i = 0; i < partsRows.length; i++) {
+    const row = partsRows[i];
+    if (Number(row.part_number) !== i + 1) return false;
+    if (typeof row.etag !== 'string' || row.etag.trim().length === 0) return false;
+    totalSize += Number(row.size);
+  }
+
+  return totalSize === expectedTotalSize;
+}
+
+function toPublicFile(file) {
+  return {
+    id: file.id,
+    name: file.name,
+    size: file.size,
+    mime_type: file.mime_type,
+    part_size: file.part_size,
+    status: file.status,
+    share_code: file.share_code,
+    expires_at: file.expires_at,
+  };
+}
+
+export function createFilesRouter({ dbPool = pool, storage = defaultStorage, codeGen = generateShareCode } = {}) {
+  const router = express.Router();
+
+  // Apply requireAuth to all routes in this router
+  router.use(requireAuth);
+
+  /**
+   * POST /api/files/init
+   * Purpose: Start an upload and persist the verified 8 MiB part manifest
+   */
+  router.post('/init', async (req, res) => {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'Invalid request body' });
+    }
+
+    const { name, size, mimeType, partSize, idempotencyKey, expiresInHours = 24, parts } = req.body;
+
+    // Validation
+    if (typeof name !== 'string') {
+      return res.status(400).json({ error: 'Valid file name is required (1-255 characters)' });
+    }
+    const cleanName = name.trim().replace(/[/\\]/g, '_'); // Strip path separators
+    if (!cleanName || cleanName.length > 255) {
+      return res.status(400).json({ error: 'Valid file name is required (1-255 characters)' });
+    }
+
+    const parsedSize = parsePositiveInt(size, { min: 1, max: MAX_FILE_SIZE_BYTES });
+    if (!parsedSize) {
+      return res.status(400).json({ error: 'Size must be between 1 byte and 500 MB' });
+    }
+
+    if (partSize !== undefined) {
+      const parsedPartSize = parsePositiveInt(partSize);
+      if (parsedPartSize !== PART_SIZE_BYTES) {
+        return res.status(400).json({ error: 'Part size must be 8 MiB (8388608 bytes)' });
       }
     }
 
-    const storageKey = uuidv4();
-    const uploadId = await createMultipartUpload({ key: storageKey, contentType: mimeType || 'application/octet-stream' });
-
-    const result = await pool.query(
-      `INSERT INTO files 
-       (owner_id, name, size, mime_type, storage_key, upload_id, part_size, status, idempotency_key, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'uploading', $8, NOW() + $9 * interval '1 hour')
-       RETURNING id, name, size, mime_type, status, expires_at`,
-      [userId, cleanName, parsedSize, mimeType, storageKey, uploadId, parsedPartSize, normalizedIdempotencyKey, hours]
-    );
-
-    res.status(201).json({ file: result.rows[0], uploadedParts: [] });
-  } catch (err) {
-    console.error('File init error:', err);
-    res.status(500).json({ error: 'Failed to initialize upload' });
-  }
-});
-
-/**
- * POST /api/files/:id/part-url
- * Purpose: Get a presigned URL for a specific part
- */
-router.post('/:id/part-url', async (req, res) => {
-  const fileId = parseFileId(req.params.id);
-  if (!fileId) return res.status(404).json({ error: 'File not found' });
-
-  const { partNumber } = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  const userId = req.session.userId;
-
-  const num = parsePositiveInt(partNumber, { min: 1, max: 10000 });
-  if (!num) {
-    return res.status(400).json({ error: 'Invalid part number (1-10000)' });
-  }
-
-  try {
-    const result = await pool.query(
-      'SELECT storage_key, upload_id, status FROM files WHERE id = $1 AND owner_id = $2',
-      [fileId, userId]
-    );
-
-    if (result.rows.length === 0) return res.status(404).json({ error: 'File not found' });
-    const file = result.rows[0];
-
-    if (file.status !== 'uploading') {
-      return res.status(400).json({ error: `Cannot get part URL for file in status: ${file.status}` });
+    const hours = parsePositiveInt(expiresInHours);
+    if (!hours || !ALLOWED_EXPIRY_HOURS.has(hours)) {
+      return res.status(400).json({ error: 'Expiry must be 1, 24, or 168 hours' });
     }
 
-    const url = await getUploadPartUrl({
-      key: file.storage_key,
-      uploadId: file.upload_id,
-      partNumber: num
-    });
-
-    res.json({ url, partNumber: num });
-  } catch (err) {
-    console.error('Part URL error:', err);
-    res.status(500).json({ error: 'Failed to generate part URL' });
-  }
-});
-
-/**
- * POST /api/files/:id/parts
- * Purpose: Record a finished part
- */
-router.post('/:id/parts', async (req, res) => {
-  const fileId = parseFileId(req.params.id);
-  if (!fileId) return res.status(404).json({ error: 'File not found' });
-
-  const { partNumber, size, md5, etag } = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-  const userId = req.session.userId;
-
-  const num = parsePositiveInt(partNumber, { min: 1, max: 10000 });
-  const sz = parsePositiveInt(size, { min: 1, max: 100 * 1024 * 1024 });
-  const cleanMd5 = typeof md5 === 'string' ? md5.trim() : '';
-  const cleanEtag = typeof etag === 'string' ? etag.trim() : '';
-  if (!num || !sz || !cleanMd5 || !cleanEtag) {
-    return res.status(400).json({ error: 'Valid partNumber, size, md5, and etag are required' });
-  }
-
-  try {
-    const fileCheck = await pool.query(
-      'SELECT status FROM files WHERE id = $1 AND owner_id = $2',
-      [fileId, userId]
-    );
-    if (fileCheck.rows.length === 0) return res.status(404).json({ error: 'File not found' });
-    if (fileCheck.rows[0].status !== 'uploading') {
-      return res.status(400).json({ error: 'Upload is not in progress' });
+    let cleanMimeType = 'application/octet-stream';
+    if (mimeType !== undefined && mimeType !== null) {
+      if (typeof mimeType !== 'string') {
+        return res.status(400).json({ error: 'Invalid mimeType' });
+      }
+      const trimmedMime = mimeType.trim();
+      if (trimmedMime.length > 255 || /[\r\n\x00-\x1f\x7f]/.test(trimmedMime)) {
+        return res.status(400).json({ error: 'Invalid mimeType' });
+      }
+      cleanMimeType = trimmedMime || 'application/octet-stream';
     }
 
-    const result = await pool.query(
-      `INSERT INTO parts (file_id, part_number, size, md5, etag)
-       VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (file_id, part_number) 
-       DO UPDATE SET size = EXCLUDED.size, md5 = EXCLUDED.md5, etag = EXCLUDED.etag
-       RETURNING file_id, part_number, size, md5, etag`,
-      [fileId, num, sz, cleanMd5, cleanEtag]
-    );
-
-    res.json({ part: result.rows[0] });
-  } catch (err) {
-    console.error('Part record error:', err);
-    res.status(500).json({ error: 'Failed to record part' });
-  }
-});
-
-
-/**
- * POST /api/files/:id/complete
- * Purpose: Complete the multipart upload and issue a share code
- */
-router.post('/:id/complete', async (req, res) => {
-  const fileId = parseFileId(req.params.id);
-  if (!fileId) return res.status(404).json({ error: 'File not found' });
-  const userId = req.session.userId;
-
-  try {
-    const fileRes = await pool.query(
-      'SELECT storage_key, upload_id, status, name FROM files WHERE id = $1 AND owner_id = $2',
-      [fileId, userId]
-    );
-
-    if (fileRes.rows.length === 0) return res.status(404).json({ error: 'File not found' });
-    const file = fileRes.rows[0];
-
-    if (file.status !== 'uploading') {
-      return res.status(400).json({ error: 'File is not in uploading status' });
+    if (typeof idempotencyKey !== 'string') {
+      return res.status(400).json({ error: 'Valid idempotencyKey is required (1-128 characters)' });
+    }
+    const normalizedIdempotencyKey = idempotencyKey.trim();
+    if (!normalizedIdempotencyKey || normalizedIdempotencyKey.length > 128) {
+      return res.status(400).json({ error: 'Valid idempotencyKey is required (1-128 characters)' });
     }
 
-    const partsRes = await pool.query(
-      'SELECT part_number as "PartNumber", etag as "ETag" FROM parts WHERE file_id = $1 ORDER BY part_number ASC',
-      [fileId]
-    );
-
-    if (partsRes.rows.length === 0) {
-      return res.status(400).json({ error: 'No parts uploaded for this file' });
+    const manifest = validatePartsManifest(parts, parsedSize, PART_SIZE_BYTES);
+    if (manifest.error) {
+      return res.status(400).json({ error: manifest.error });
     }
+    const manifestParts = manifest.parts;
 
-    // Complete multipart upload
-    await completeMultipartUpload({
-      key: file.storage_key,
-      uploadId: file.upload_id,
-      parts: partsRes.rows
-    });
+    const userId = req.session.userId;
 
-    // Update status and generate share code
-    let shareCode;
-    let success = false;
-    let attempts = 0;
+    try {
+      // Check for existing idempotency key before creating a multipart upload in B2
+      const existing = await loadExistingIdempotentUpload(
+        dbPool,
+        userId,
+        normalizedIdempotencyKey,
+        cleanName,
+        parsedSize,
+        manifestParts
+      );
+      if (existing) {
+        if (existing.conflict) {
+          return res.status(409).json({ error: 'Idempotency key already used for a different file' });
+        }
+        return res.status(200).json(existing);
+      }
 
-    while (!success && attempts < 5) {
+      const storageKey = uuidv4();
+      const uploadId = await storage.createMultipartUpload({ key: storageKey, contentType: cleanMimeType });
+
+      let client;
+      let rollbackErr = null;
       try {
-        shareCode = generateShareCode();
-        await pool.query(
-          "UPDATE files SET status = 'ready', share_code = $1 WHERE id = $2",
-          [shareCode, fileId]
+        client = await dbPool.connect();
+        await client.query('BEGIN');
+
+        const fileResult = await client.query(
+          `INSERT INTO files 
+           (owner_id, name, size, mime_type, storage_key, upload_id, part_size, status, idempotency_key, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'uploading', $8, NOW() + $9 * interval '1 hour')
+           RETURNING id, name, size, mime_type, part_size, status, share_code, expires_at`,
+          [userId, cleanName, parsedSize, cleanMimeType, storageKey, uploadId, PART_SIZE_BYTES, normalizedIdempotencyKey, hours]
         );
-        success = true;
+        const createdFile = fileResult.rows[0];
+
+        const values = [];
+        const placeholders = manifestParts.map((part, idx) => {
+          const offset = idx * 4;
+          values.push(createdFile.id, part.partNumber, part.size, part.md5);
+          return `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, NULL)`;
+        });
+
+        const partsResult = await client.query(
+          `INSERT INTO parts (file_id, part_number, size, md5, etag)
+           VALUES ${placeholders.join(', ')}
+           RETURNING part_number, size, md5, etag`,
+          values
+        );
+        const insertedParts = [...partsResult.rows].sort((a, b) => Number(a.part_number) - Number(b.part_number));
+
+        await client.query('COMMIT');
+        return res.status(201).json({ file: createdFile, parts: insertedParts, uploadedParts: [] });
       } catch (err) {
-        if (err.code === '23505') { // Unique violation
-          attempts++;
+        if (client) {
+          try {
+            await client.query('ROLLBACK');
+          } catch (rbErr) {
+            rollbackErr = rbErr;
+            console.warn('Rollback failed after file init error:', rbErr.message);
+          }
+        }
+
+        try {
+          await storage.abortMultipartUpload({ key: storageKey, uploadId });
+        } catch (abortErr) {
+          console.warn('Abort failed after file init error:', abortErr.message);
+        }
+
+        if (err?.code === '23505') {
+          const winner = await loadExistingIdempotentUpload(
+            dbPool,
+            userId,
+            normalizedIdempotencyKey,
+            cleanName,
+            parsedSize,
+            manifestParts
+          );
+          if (winner) {
+            if (winner.conflict) {
+              return res.status(409).json({ error: 'Idempotency key already used for a different file' });
+            }
+            return res.status(200).json(winner);
+          }
+        }
+
+        console.error('File init error:', err);
+        return res.status(500).json({ error: 'Failed to initialize upload' });
+      } finally {
+        if (client) {
+          client.release(rollbackErr || undefined);
+        }
+      }
+    } catch (err) {
+      console.error('File init error:', err);
+      return res.status(500).json({ error: 'Failed to initialize upload' });
+    }
+  });
+
+  /**
+   * POST /api/files/:id/part-url
+   * Purpose: Get a presigned URL bound to the manifest part's Content-MD5 and Content-Length
+   */
+  router.post('/:id/part-url', async (req, res) => {
+    const fileId = parseFileId(req.params.id);
+    if (!fileId) return res.status(404).json({ error: 'File not found' });
+
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'Invalid request body' });
+    }
+
+    const { partNumber } = req.body;
+    const userId = req.session.userId;
+
+    const num = parsePositiveInt(partNumber, { min: 1, max: 10000 });
+    if (!num) {
+      return res.status(400).json({ error: 'Invalid part number (1-10000)' });
+    }
+
+    try {
+      const result = await dbPool.query(
+        'SELECT id, storage_key, upload_id, status FROM files WHERE id = $1 AND owner_id = $2',
+        [fileId, userId]
+      );
+
+      if (result.rows.length === 0) return res.status(404).json({ error: 'File not found' });
+      const file = result.rows[0];
+
+      if (file.status !== 'uploading') {
+        return res.status(409).json({ error: `Cannot get part URL for file in status: ${file.status}` });
+      }
+
+      const partRes = await dbPool.query(
+        'SELECT part_number, size, md5 FROM parts WHERE file_id = $1 AND part_number = $2',
+        [fileId, num]
+      );
+      if (partRes.rows.length === 0) {
+        return res.status(400).json({ error: 'Part number out of range for this upload' });
+      }
+      const partRow = partRes.rows[0];
+      const contentLength = Number(partRow.size);
+
+      const url = await storage.getUploadPartUrl({
+        key: file.storage_key,
+        uploadId: file.upload_id,
+        partNumber: num,
+        contentMd5: partRow.md5,
+        contentLength,
+      });
+
+      res.json({ url, partNumber: num, contentMd5: partRow.md5, contentLength });
+    } catch (err) {
+      console.error('Part URL error:', err);
+      res.status(500).json({ error: 'Failed to generate part URL' });
+    }
+  });
+
+  /**
+   * POST /api/files/:id/parts
+   * Purpose: Record the ETag for a finished manifest part
+   */
+  router.post('/:id/parts', async (req, res) => {
+    const fileId = parseFileId(req.params.id);
+    if (!fileId) return res.status(404).json({ error: 'File not found' });
+
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ error: 'Invalid request body' });
+    }
+
+    const { partNumber, size, md5, etag } = req.body;
+    const userId = req.session.userId;
+
+    const num = parsePositiveInt(partNumber, { min: 1, max: 10000 });
+    const cleanEtag = typeof etag === 'string' ? etag.trim() : '';
+    if (!num || !cleanEtag || cleanEtag.length > 256 || /[\s\x00-\x1f\x7f]/.test(cleanEtag)) {
+      return res.status(400).json({ error: 'Valid partNumber, size, md5, and etag are required' });
+    }
+
+    let suppliedSize = null;
+    if (size !== undefined) {
+      suppliedSize = parsePositiveInt(size, { min: 1, max: 100 * 1024 * 1024 });
+      if (!suppliedSize) {
+        return res.status(400).json({ error: 'Invalid part size' });
+      }
+    }
+
+    let suppliedMd5 = null;
+    if (md5 !== undefined) {
+      suppliedMd5 = normalizePartMd5(md5);
+      if (!suppliedMd5) {
+        return res.status(400).json({ error: 'Invalid part MD5' });
+      }
+    }
+
+    try {
+      const fileCheck = await dbPool.query(
+        'SELECT status FROM files WHERE id = $1 AND owner_id = $2',
+        [fileId, userId]
+      );
+      if (fileCheck.rows.length === 0) return res.status(404).json({ error: 'File not found' });
+      if (fileCheck.rows[0].status !== 'uploading') {
+        return res.status(409).json({ error: 'Upload is not in progress' });
+      }
+
+      const existingPartRes = await dbPool.query(
+        'SELECT part_number, size, md5 FROM parts WHERE file_id = $1 AND part_number = $2',
+        [fileId, num]
+      );
+      if (existingPartRes.rows.length === 0) {
+        return res.status(400).json({ error: 'Part number out of range for this upload' });
+      }
+      const existingPart = existingPartRes.rows[0];
+
+      if (
+        (suppliedSize !== null && suppliedSize !== Number(existingPart.size)) ||
+        (suppliedMd5 !== null && suppliedMd5 !== existingPart.md5)
+      ) {
+        return res.status(400).json({ error: 'Part metadata does not match initialized manifest' });
+      }
+
+      const result = await dbPool.query(
+        `UPDATE parts p
+         SET etag = $1
+         FROM files f
+         WHERE p.file_id = $2
+           AND p.part_number = $3
+           AND f.id = p.file_id
+           AND f.owner_id = $4
+           AND f.status = 'uploading'
+         RETURNING p.file_id, p.part_number, p.size, p.md5, p.etag`,
+        [cleanEtag, fileId, num, userId]
+      );
+
+      if (result.rows.length === 0) {
+        return res.status(409).json({ error: 'Upload is not in progress' });
+      }
+
+      res.json({ part: result.rows[0] });
+    } catch (err) {
+      console.error('Part record error:', err);
+      res.status(500).json({ error: 'Failed to record part' });
+    }
+  });
+
+
+  /**
+   * POST /api/files/:id/complete
+   * Purpose: Atomically complete multipart upload, verify size via HeadObject, repair crashed completions, and issue a share code
+   */
+  router.post('/:id/complete', async (req, res) => {
+    const fileId = parseFileId(req.params.id);
+    if (!fileId) return res.status(404).json({ error: 'File not found' });
+    const userId = req.session.userId;
+
+    try {
+      const fileRes = await dbPool.query(
+        'SELECT id, name, size, mime_type, storage_key, upload_id, part_size, status, share_code, expires_at FROM files WHERE id = $1 AND owner_id = $2',
+        [fileId, userId]
+      );
+
+      if (fileRes.rows.length === 0) return res.status(404).json({ error: 'File not found' });
+      const file = fileRes.rows[0];
+
+      if (file.status === 'ready') {
+        return res.status(200).json({ file: toPublicFile(file) });
+      }
+
+      if (file.status !== 'uploading' && file.status !== 'completing') {
+        return res.status(409).json({ error: `Cannot complete upload in status: ${file.status}` });
+      }
+
+      let activeFile = file;
+      let alreadyCompleting = file.status === 'completing';
+
+      if (activeFile.status === 'uploading') {
+        const prePartsRes = await dbPool.query(
+          'SELECT part_number, size, etag FROM parts WHERE file_id = $1 ORDER BY part_number ASC',
+          [fileId]
+        );
+        if (!verifyCompleteParts(prePartsRes.rows, activeFile)) {
+          return res.status(400).json({ error: 'Upload incomplete: all parts must be uploaded before completion' });
+        }
+
+        const claimRes = await dbPool.query(
+          `UPDATE files
+           SET status = 'completing'
+           WHERE id = $1 AND owner_id = $2 AND status = 'uploading'
+           RETURNING id, name, size, mime_type, storage_key, upload_id, part_size, status, share_code, expires_at`,
+          [fileId, userId]
+        );
+
+        if (claimRes.rows.length === 1) {
+          activeFile = claimRes.rows[0];
         } else {
+          const latestRes = await dbPool.query(
+            'SELECT id, name, size, mime_type, storage_key, upload_id, part_size, status, share_code, expires_at FROM files WHERE id = $1 AND owner_id = $2',
+            [fileId, userId]
+          );
+          if (latestRes.rows.length === 0) {
+            return res.status(404).json({ error: 'File not found' });
+          }
+          const latest = latestRes.rows[0];
+          if (latest.status === 'ready') {
+            return res.status(200).json({ file: toPublicFile(latest) });
+          }
+          if (latest.status !== 'completing') {
+            return res.status(409).json({ error: `Cannot complete upload in status: ${latest.status}` });
+          }
+          activeFile = latest;
+          alreadyCompleting = true;
+        }
+      }
+
+      const partsRes = await dbPool.query(
+        'SELECT part_number, size, etag FROM parts WHERE file_id = $1 ORDER BY part_number ASC',
+        [fileId]
+      );
+      const partsRows = partsRes.rows;
+
+      let head = null;
+      if (alreadyCompleting) {
+        try {
+          head = await storage.headObject({ key: activeFile.storage_key });
+        } catch (err) {
+          if (!isNotFoundStorageError(err)) {
+            throw err;
+          }
+          head = null;
+        }
+      }
+
+      if (!head) {
+        if (!verifyCompleteParts(partsRows, activeFile)) {
+          return res.status(400).json({ error: 'Upload incomplete: all parts must be uploaded before completion' });
+        }
+
+        try {
+          await storage.completeMultipartUpload({
+            key: activeFile.storage_key,
+            uploadId: activeFile.upload_id,
+            parts: partsRows.map((p) => ({ PartNumber: Number(p.part_number), ETag: p.etag })),
+          });
+        } catch (err) {
+          if (!isNoSuchUploadError(err)) {
+            throw err;
+          }
+        }
+
+        head = await storage.headObject({ key: activeFile.storage_key });
+      }
+
+      if (Number(head?.contentLength) !== Number(activeFile.size)) {
+        const failRes = await dbPool.query(
+          "UPDATE files SET status = 'failed' WHERE id = $1 AND owner_id = $2 AND status = 'completing' RETURNING id",
+          [fileId, userId]
+        );
+        if (failRes.rows.length === 1) {
+          try {
+            await storage.deleteObject({ key: activeFile.storage_key });
+          } catch (deleteErr) {
+            console.warn('Failed to delete size-mismatched object:', deleteErr.message);
+          }
+          await dbPool.query(
+            "INSERT INTO transfer_history (file_id, user_id, type, result) VALUES ($1, $2, 'upload', 'failed')",
+            [fileId, userId]
+          );
+        }
+        return res.status(400).json({ error: 'Uploaded object size does not match declared file size' });
+      }
+
+      let attempts = 0;
+      while (attempts < 10) {
+        const candidateCode = codeGen();
+        try {
+          const updateRes = await dbPool.query(
+            `UPDATE files
+             SET status = 'ready', share_code = COALESCE(share_code, $1)
+             WHERE id = $2 AND owner_id = $3 AND status = 'completing'
+             RETURNING id, name, size, mime_type, part_size, status, share_code, expires_at`,
+            [candidateCode, fileId, userId]
+          );
+
+          if (updateRes.rows.length === 1) {
+            try {
+              await dbPool.query(
+                "INSERT INTO transfer_history (file_id, user_id, type, result) VALUES ($1, $2, 'upload', 'success')",
+                [fileId, userId]
+              );
+            } catch (histErr) {
+              console.warn('History insert failed after ready:', histErr.message);
+            }
+            return res.status(200).json({ file: updateRes.rows[0] });
+          }
+
+          const latestRes = await dbPool.query(
+            'SELECT id, name, size, mime_type, part_size, status, share_code, expires_at FROM files WHERE id = $1 AND owner_id = $2',
+            [fileId, userId]
+          );
+          const latest = latestRes.rows[0];
+          if (latest?.status === 'ready') {
+            return res.status(200).json({ file: latest });
+          }
+          return res.status(409).json({ error: `Cannot complete upload in status: ${latest?.status || 'unknown'}` });
+        } catch (err) {
+          if (err?.code === '23505') {
+            attempts++;
+            continue;
+          }
           throw err;
         }
       }
+
+      throw new Error('Failed to generate unique share code after 10 attempts');
+    } catch (err) {
+      console.error('Complete upload error:', err);
+      res.status(500).json({ error: 'Failed to complete upload' });
     }
+  });
 
-    if (!success) throw new Error('Failed to generate unique share code after 5 attempts');
+  /**
+   * POST /api/files/:id/abort
+   * Purpose: Cancel an upload in progress
+   */
+  router.post('/:id/abort', async (req, res) => {
+    const fileId = parseFileId(req.params.id);
+    if (!fileId) return res.status(404).json({ error: 'File not found' });
+    const userId = req.session.userId;
 
-    // Record history
-    await pool.query(
-      "INSERT INTO transfer_history (file_id, user_id, type, result) VALUES ($1, $2, 'upload', 'success')",
-      [fileId, userId]
-    );
+    try {
+      const result = await dbPool.query(
+        'SELECT storage_key, upload_id, status FROM files WHERE id = $1 AND owner_id = $2',
+        [fileId, userId]
+      );
 
-    const finalFile = await pool.query(
-      'SELECT id, name, size, mime_type, status, share_code, expires_at FROM files WHERE id = $1',
-      [fileId]
-    );
+      if (result.rows.length === 0) return res.status(404).json({ error: 'File not found' });
+      const file = result.rows[0];
 
-    res.json({ file: finalFile.rows[0] });
-  } catch (err) {
-    console.error('Complete upload error:', err);
-    res.status(500).json({ error: 'Failed to complete upload' });
-  }
-});
-
-/**
- * POST /api/files/:id/abort
- * Purpose: Cancel an upload in progress
- */
-router.post('/:id/abort', async (req, res) => {
-  const fileId = parseFileId(req.params.id);
-  if (!fileId) return res.status(404).json({ error: 'File not found' });
-  const userId = req.session.userId;
-
-  try {
-    const result = await pool.query(
-      'SELECT storage_key, upload_id, status FROM files WHERE id = $1 AND owner_id = $2',
-      [fileId, userId]
-    );
-
-    if (result.rows.length === 0) return res.status(404).json({ error: 'File not found' });
-    const file = result.rows[0];
-
-    if (file.status === 'uploading' && file.upload_id) {
-      try {
-        await abortMultipartUpload({ key: file.storage_key, uploadId: file.upload_id });
-      } catch (err) {
-        console.warn('Abort failed (might already be aborted):', err.message);
+      if (file.status === 'uploading' && file.upload_id) {
+        try {
+          await storage.abortMultipartUpload({ key: file.storage_key, uploadId: file.upload_id });
+        } catch (err) {
+          console.warn('Abort failed (might already be aborted):', err.message);
+        }
       }
+
+      await dbPool.query("UPDATE files SET status = 'failed' WHERE id = $1", [fileId]);
+      
+      await dbPool.query(
+        "INSERT INTO transfer_history (file_id, user_id, type, result) VALUES ($1, $2, 'upload', 'aborted')",
+        [fileId, userId]
+      );
+
+      const updated = await dbPool.query(
+        'SELECT id, name, size, status FROM files WHERE id = $1',
+        [fileId]
+      );
+
+      res.json({ file: updated.rows[0] });
+    } catch (err) {
+      console.error('Abort error:', err);
+      res.status(500).json({ error: 'Failed to abort upload' });
     }
+  });
 
-    await pool.query("UPDATE files SET status = 'failed' WHERE id = $1", [fileId]);
-    
-    await pool.query(
-      "INSERT INTO transfer_history (file_id, user_id, type, result) VALUES ($1, $2, 'upload', 'aborted')",
-      [fileId, userId]
-    );
-
-    const updated = await pool.query(
-      'SELECT id, name, size, status FROM files WHERE id = $1',
-      [fileId]
-    );
-
-    res.json({ file: updated.rows[0] });
-  } catch (err) {
-    console.error('Abort error:', err);
-    res.status(500).json({ error: 'Failed to abort upload' });
-  }
-});
-
-/**
- * GET /api/files
- * Purpose: List user's files
- */
-router.get('/', async (req, res) => {
-  try {
-    const result = await pool.query(
-      'SELECT id, name, size, mime_type, status, share_code, expires_at, created_at FROM files WHERE owner_id = $1 ORDER BY created_at DESC',
-      [req.session.userId]
-    );
-    res.json({ files: result.rows });
-  } catch (err) {
-    console.error('Get files error:', err);
-    res.status(500).json({ error: 'Failed to fetch files' });
-  }
-});
-
-/**
- * DELETE /api/files/:id
- * Purpose: Remove a file record and storage object
- */
-router.delete('/:id', async (req, res) => {
-  const fileId = parseFileId(req.params.id);
-  if (!fileId) return res.status(404).json({ error: 'File not found' });
-  const userId = req.session.userId;
-
-  try {
-    const result = await pool.query(
-      'SELECT storage_key, upload_id, status FROM files WHERE id = $1 AND owner_id = $2',
-      [fileId, userId]
-    );
-
-    if (result.rows.length === 0) return res.status(404).json({ error: 'File not found' });
-    const file = result.rows[0];
-
-    if (file.status === 'uploading' && file.upload_id) {
-      try {
-        await abortMultipartUpload({ key: file.storage_key, uploadId: file.upload_id });
-      } catch (err) {}
-    } else if (file.status === 'ready' || file.status === 'revoked') {
-      try {
-        await deleteObject({ key: file.storage_key });
-      } catch (err) {}
+  /**
+   * GET /api/files
+   * Purpose: List user's files
+   */
+  router.get('/', async (req, res) => {
+    try {
+      const result = await dbPool.query(
+        'SELECT id, name, size, mime_type, status, share_code, expires_at, created_at FROM files WHERE owner_id = $1 ORDER BY created_at DESC',
+        [req.session.userId]
+      );
+      res.json({ files: result.rows });
+    } catch (err) {
+      console.error('Get files error:', err);
+      res.status(500).json({ error: 'Failed to fetch files' });
     }
+  });
 
-    await pool.query('DELETE FROM parts WHERE file_id = $1', [fileId]);
-    await pool.query('DELETE FROM files WHERE id = $1', [fileId]);
+  /**
+   * DELETE /api/files/:id
+   * Purpose: Remove a file record and storage object
+   */
+  router.delete('/:id', async (req, res) => {
+    const fileId = parseFileId(req.params.id);
+    if (!fileId) return res.status(404).json({ error: 'File not found' });
+    const userId = req.session.userId;
 
-    res.json({ success: true });
-  } catch (err) {
-    console.error('Delete error:', err);
-    res.status(500).json({ error: 'Failed to delete file' });
-  }
-});
+    try {
+      const result = await dbPool.query(
+        'SELECT storage_key, upload_id, status FROM files WHERE id = $1 AND owner_id = $2',
+        [fileId, userId]
+      );
 
-export default router;
+      if (result.rows.length === 0) return res.status(404).json({ error: 'File not found' });
+      const file = result.rows[0];
+
+      if (file.status === 'uploading' && file.upload_id) {
+        try {
+          await storage.abortMultipartUpload({ key: file.storage_key, uploadId: file.upload_id });
+        } catch (err) {}
+      } else if (file.status === 'ready' || file.status === 'revoked') {
+        try {
+          await storage.deleteObject({ key: file.storage_key });
+        } catch (err) {}
+      }
+
+      await dbPool.query('DELETE FROM parts WHERE file_id = $1', [fileId]);
+      await dbPool.query('DELETE FROM files WHERE id = $1', [fileId]);
+
+      res.json({ success: true });
+    } catch (err) {
+      console.error('Delete error:', err);
+      res.status(500).json({ error: 'Failed to delete file' });
+    }
+  });
+
+  return router;
+}
+
+export default createFilesRouter();
 

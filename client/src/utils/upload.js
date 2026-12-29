@@ -1,7 +1,8 @@
 import SparkMD5 from 'spark-md5';
 import { initUpload, getPartUrl, recordPart, completeUpload } from '@/api/client';
 
-export const PART_SIZE = 5 * 1024 * 1024; // 5 MiB
+export const PART_SIZE = 8 * 1024 * 1024; // 8 MiB
+export const MAX_FILE_SIZE = 500 * 1024 * 1024; // 500 MiB
 
 export function formatBytes(bytes) {
   const num = Number(bytes);
@@ -14,14 +15,43 @@ export function formatBytes(bytes) {
 
 export async function computeChunkMD5(chunk) {
   const arrayBuffer = await chunk.arrayBuffer();
-  const hex = SparkMD5.ArrayBuffer.hash(arrayBuffer);
-  return hex;
+  const rawBinary = SparkMD5.ArrayBuffer.hash(arrayBuffer, true);
+  return btoa(rawBinary);
 }
 
-export async function uploadFile({ file, expiresInHours, onProgress, onInit, signal }) {
-  const idempotencyKey = crypto.randomUUID();
+export async function uploadFile({ file, expiresInHours = 24, idempotencyKey: providedKey, onProgress, onInit, signal }) {
+  if (!file || file.size <= 0) {
+    throw new Error('File cannot be empty (0 bytes)');
+  }
+  if (file.size > MAX_FILE_SIZE) {
+    throw new Error('File must be 500 MB or smaller');
+  }
 
-  // Start the upload
+  const idempotencyKey = providedKey || crypto.randomUUID();
+
+  // Slice one 8 MiB chunk at a time to build the manifest
+  const allChunks = [];
+  const manifestParts = [];
+  let offset = 0;
+  let partNumber = 1;
+  while (offset < file.size) {
+    if (signal?.aborted) {
+      throw new DOMException('Upload aborted', 'AbortError');
+    }
+    const length = Math.min(PART_SIZE, file.size - offset);
+    const chunkBlob = file.slice(offset, offset + length);
+    const md5 = await computeChunkMD5(chunkBlob);
+    manifestParts.push({ partNumber, size: length, md5 });
+    allChunks.push({ partNumber, offset, length, md5 });
+    offset += PART_SIZE;
+    partNumber++;
+  }
+
+  if (signal?.aborted) {
+    throw new DOMException('Upload aborted', 'AbortError');
+  }
+
+  // Start the upload with the verified part manifest
   const upload = await initUpload({
     name: file.name,
     size: file.size,
@@ -29,6 +59,7 @@ export async function uploadFile({ file, expiresInHours, onProgress, onInit, sig
     partSize: PART_SIZE,
     idempotencyKey,
     expiresInHours,
+    parts: manifestParts,
   });
 
   const { file: fileRecord, uploadedParts = [] } = upload;
@@ -39,50 +70,45 @@ export async function uploadFile({ file, expiresInHours, onProgress, onInit, sig
 
   onInit?.(fileRecord);
 
-  const uploadedPartNumbers = new Set(uploadedParts.map((p) => p.part_number));
+  const uploadedPartNumbers = new Set(uploadedParts.map((p) => Number(p.part_number)));
+  const pendingChunks = allChunks.filter((c) => !uploadedPartNumbers.has(c.partNumber));
 
-  // Build chunk list
-  const chunks = [];
-  let offset = 0;
-  let partNumber = 1;
-  while (offset < file.size) {
-    if (!uploadedPartNumbers.has(partNumber)) {
-      chunks.push({ partNumber, offset, length: Math.min(PART_SIZE, file.size - offset) });
-    }
-    offset += PART_SIZE;
-    partNumber++;
-  }
-
-  if (chunks.length === 0 && file.size > 0) {
+  if (pendingChunks.length === 0) {
     // All parts already uploaded — nothing to do
     onProgress?.(100);
+    if (signal?.aborted) {
+      throw new DOMException('Upload aborted', 'AbortError');
+    }
     return completeUpload(fileId);
   }
 
   let completed = uploadedPartNumbers.size;
-  const totalParts = uploadedPartNumbers.size + chunks.length;
+  const totalParts = allChunks.length;
 
-  for (const chunk of chunks) {
+  for (const chunk of pendingChunks) {
     if (signal?.aborted) {
       throw new DOMException('Upload aborted', 'AbortError');
     }
 
-    const { partNumber, offset, length } = chunk;
-    const chunkBlob = file.slice(offset, offset + length);
-    const md5 = await computeChunkMD5(chunkBlob);
+    // Get signed URL from backend bound to manifest Content-MD5 and Content-Length
+    const { url, contentMd5 } = await getPartUrl(fileId, chunk.partNumber);
+    const effectiveMd5 = contentMd5 || chunk.md5;
+    const chunkBlob = file.slice(chunk.offset, chunk.offset + chunk.length);
 
-    // Get signed URL from backend
-    const { url } = await getPartUrl(fileId, partNumber);
-
-    // PUT directly to object store (no extra headers — avoid forbidden Content-Length / unsigned CORS mismatches)
+    // PUT directly to object store with signed Content-MD5 header
     const putRes = await fetch(url, {
       method: 'PUT',
+      headers: { 'Content-MD5': effectiveMd5 },
       body: chunkBlob,
       signal,
     });
 
     if (!putRes.ok) {
-      throw new Error(`Object store rejected part ${partNumber}: ${putRes.status}`);
+      throw new Error(
+        putRes.status === 400
+          ? `Integrity check failed on part ${chunk.partNumber} (corrupted data rejected by storage)`
+          : `Object store rejected part ${chunk.partNumber}: ${putRes.status}`
+      );
     }
 
     const etag = putRes.headers.get('ETag');
@@ -92,12 +118,14 @@ export async function uploadFile({ file, expiresInHours, onProgress, onInit, sig
       );
     }
 
-    await recordPart(fileId, { partNumber, size: length, md5, etag });
+    await recordPart(fileId, { partNumber: chunk.partNumber, size: chunk.length, md5: effectiveMd5, etag });
 
     completed++;
     onProgress?.(Math.round((completed / totalParts) * 100));
   }
 
-  const result = await completeUpload(fileId);
-  return result;
+  if (signal?.aborted) {
+    throw new DOMException('Upload aborted', 'AbortError');
+  }
+  return await completeUpload(fileId);
 }

@@ -19,7 +19,7 @@ Harden and complete the existing brownfield temporary-code file sharing applicat
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Foundation, Theme & Storage Verification** - Document the existing UI theme before any UI edits, verify Backblaze B2 multipart/CORS/checksum behavior end-to-end, and harden auth, cookies, rate limits, validation, and same-origin static serving.
-- [ ] **Phase 2: Verified Multipart Upload** - Upgrade multipart upload to `8 MiB` chunks with up-front MD5 manifests, idempotent init, signed `Content-MD5` + `Content-Length` part URLs, strict ownership `404` checks, and atomic completion with `HeadObject` size verification.
+- [x] **Phase 2: Verified Multipart Upload** - Upgrade multipart upload to `8 MiB` chunks with up-front MD5 manifests, idempotent init, signed `Content-MD5` + `Content-Length` part URLs, strict ownership `404` checks, and atomic completion with `HeadObject` size verification.
 - [ ] **Phase 3: Progress, Retry & Resume** - Add 3-way concurrent `XMLHttpRequest` uploads with live progress, jittered retries and URL refresh, offline pause/resume, B2 `ListParts` reconciliation (`GET /api/files/:id`), cross-refresh MD5-verified resume, and safe cancellation.
 - [ ] **Phase 4: Temporary Sharing & Download** - Harden CSPRNG 8-character share codes, 5-minute presigned attachment downloads with history logging, uniform HTTP `404` responses across invalid/expired/revoked codes, and `SharePage.jsx` lookup/`429` fixes.
 - [ ] **Phase 5: Revocation, Quotas, Cleanup & History** - Deliver owner-scoped revocation (`POST /api/files/:id/revoke`), transactional `2 GiB` / `9.0 GiB` quotas, startup + 15-minute overlap-guarded cleanup (plus B2 lifecycle guidance), and `GET /api/history` inside `DashboardPage.jsx`.
@@ -51,7 +51,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. Each presigned URL from `POST /api/files/:id/part-url` enforces both `Content-MD5` and `Content-Length`, so altered or oversized chunk uploads are rejected by Backblaze B2.
   4. Accessing a missing or another user's file/upload ID returns HTTP `404`, and late part-URL or part-record requests on non-`uploading` files are rejected.
   5. Completing an upload atomically transitions `uploading → completing → ready`, verifies contiguous parts and B2 object size via `HeadObject`, returns the same share code for duplicate or concurrent completion calls, and repairs status if the server crashed mid-completion.
-**Plans**: TBD
+**Plans**: 3/3 complete (2.1–2.3)
 **UI hint**: yes
 
 ### Phase 3: Progress, Retry & Resume
@@ -112,7 +112,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Foundation, Theme & Storage Verification | 4/4 | Complete | 2026-12-28 |
-| 2. Verified Multipart Upload | 0/TBD | Not started | - |
+| 2. Verified Multipart Upload | 3/3 | Complete | 2026-12-29 |
 | 3. Progress, Retry & Resume | 0/TBD | Not started | - |
 | 4. Temporary Sharing & Download | 0/TBD | Not started | - |
 | 5. Revocation, Quotas, Cleanup & History | 0/TBD | Not started | - |
