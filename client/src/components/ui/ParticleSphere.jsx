@@ -1,4 +1,5 @@
 import React, { useRef, useEffect } from 'react';
+import { cn } from '@/lib/utils';
 
 /**
  * ParticleSphere – lightweight HTML5 canvas rotating 3D-projection particle sphere.
@@ -27,6 +28,9 @@ export function ParticleSphere({ className, status = 'idle' }) {
     const rect = canvas.getBoundingClientRect();
     let width = rect.width || 280;
     let height = rect.height || 280;
+    const minDim = Math.min(width, height);
+    const radiusScale = minDim >= 96 ? 100 : minDim * 0.38;
+    const dotScale = minDim >= 96 ? 1 : Math.max(0.45, minDim / 96);
 
     canvas.width = width * dpr;
     canvas.height = height * dpr;
@@ -87,8 +91,8 @@ export function ParticleSphere({ className, status = 'idle' }) {
         const scale = focal / (focal + z2 * 180);
 
         return {
-          x: x1 * scale * 100,
-          y: y2 * scale * 100,
+          x: x1 * scale * radiusScale,
+          y: y2 * scale * radiusScale,
           z: z2,
           scale,
         };
@@ -100,7 +104,7 @@ export function ParticleSphere({ className, status = 'idle' }) {
       ctx.clearRect(-width / 2, -height / 2, width, height);
 
       projected.forEach((p) => {
-        const size = 1.4 + p.scale * 1.6;
+        const size = (1.4 + p.scale * 1.6) * dotScale;
         const color = getColor(status, p.z);
         ctx.fillStyle = color;
         ctx.beginPath();
@@ -123,8 +127,7 @@ export function ParticleSphere({ className, status = 'idle' }) {
   return (
     <canvas
       ref={canvasRef}
-      className={className}
-      style={{ display: 'block', width: '100%', height: '100%' }}
+      className={cn('block', className)}
     />
   );
 }

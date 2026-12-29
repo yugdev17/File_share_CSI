@@ -284,10 +284,10 @@ export default function DashboardPage({ user, onLogout }) {
             {uploading && (
               <div className="mt-6 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-sm text-muted-foreground">
+                  <span className="text-sm text-muted-foreground truncate min-w-0 mr-3">
                     {selectedFile?.name || 'Uploading...'}
                   </span>
-                  <span className="text-sm font-mono text-foreground">{uploadProgress}%</span>
+                  <span className="text-sm font-mono text-foreground shrink-0">{uploadProgress}%</span>
                 </div>
                 <div className="w-full bg-muted/30 rounded-full h-2">
                   <div
@@ -295,10 +295,12 @@ export default function DashboardPage({ user, onLogout }) {
                     style={{ width: `${uploadProgress}%` }}
                   />
                 </div>
-                <div className="flex items-center gap-4 text-xs text-muted-foreground">
-                  <ParticleSphere className="w-4 h-4" status="active" />
-                  <span>Uploading chunks…</span>
-                  <GlowButton variant="destructive" size="sm" onClick={cancelUpload}>
+                <div className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <ParticleSphere className="w-5 h-5 shrink-0" status="active" />
+                    <span className="truncate">Uploading chunks…</span>
+                  </div>
+                  <GlowButton variant="destructive" size="sm" className="shrink-0" onClick={cancelUpload}>
                     Cancel
                   </GlowButton>
                 </div>
