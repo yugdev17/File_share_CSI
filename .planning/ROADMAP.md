@@ -22,8 +22,8 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: Verified Multipart Upload** - Upgrade multipart upload to `8 MiB` chunks with up-front MD5 manifests, idempotent init, signed `Content-MD5` + `Content-Length` part URLs, strict ownership `404` checks, and atomic completion with `HeadObject` size verification.
 - [x] **Phase 3: Progress, Retry & Resume** - Add 3-way concurrent `XMLHttpRequest` uploads with live progress, jittered retries and URL refresh, offline pause/resume, B2 `ListParts` reconciliation (`GET /api/files/:id`), cross-refresh MD5-verified resume, and safe cancellation.
 - [x] **Phase 4: Temporary Sharing & Download** - Harden CSPRNG 8-character share codes, 5-minute presigned attachment downloads with history logging, uniform HTTP `404` responses across invalid/expired/revoked codes, and `SharePage.jsx` lookup/`429` fixes.
-- [ ] **Phase 5: Revocation, Quotas, Cleanup & History** - Deliver owner-scoped revocation (`POST /api/files/:id/revoke`), transactional `2 GiB` / `9.0 GiB` quotas, startup + 15-minute overlap-guarded cleanup (plus B2 lifecycle guidance), and `GET /api/history` inside `DashboardPage.jsx`.
-- [ ] **Phase 6: Verification, Failure Testing & Documentation** - Add automated unit/integration tests, run end-to-end failure-mode checks for the Definition of Done (including `500 MiB` SHA-256 round-trip), and write a complete `README.md`.
+- [x] **Phase 5: Revocation, Quotas, Cleanup & History** - Deliver owner-scoped revocation (`POST /api/files/:id/revoke`), transactional `2 GiB` / `9.0 GiB` quotas, startup + 15-minute overlap-guarded cleanup (plus B2 lifecycle guidance), and `GET /api/history` inside `DashboardPage.jsx`.
+- [x] **Phase 6: Verification, Failure Testing & Documentation** - Add automated unit/integration tests, run end-to-end failure-mode checks for the Definition of Done (including `500 MiB` SHA-256 round-trip), and write a complete `README.md`.
 
 ## Phase Details
 
@@ -90,7 +90,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   2. Concurrent `POST /api/files/init` requests cannot bypass storage limits; PostgreSQL transactions enforce `2 GiB` per user and `9.0 GiB` global across `uploading`, `completing`, and `ready` files.
   3. Overlap-guarded cleanup runs on server startup and every 15 minutes to abort `uploading` files abandoned for 24+ hours (freeing quota), delete expired/revoked B2 objects, and mark due files `expired`, with the B2 incomplete-multipart lifecycle rule documented.
   4. Authenticated owner can view the latest 50 events (`upload`: `success`/`cancelled`/`failed`; `download`: `success`; `revoke`: `success`, including anonymous downloads) via `GET /api/history` inside `DashboardPage.jsx`, reusing existing theme components.
-**Plans**: TBD
+**Plans**: 2/2 complete (5.1–5.2)
 **UI hint**: yes
 
 ### Phase 6: Verification, Failure Testing & Documentation
@@ -102,7 +102,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   1. Automated unit/integration tests pass for auth/validation, ownership `404` isolation, transactional quota concurrency, idempotent init, atomic/concurrent complete, uniform share-code `404`s, cancel/revoke guards, and cleanup.
   2. End-to-end and failure-mode checks pass for the Definition of Done: `500 MiB` SHA-256 round-trip, wrong-MD5 rejection, network drop/reconnect, refresh resume uploading missing parts only, simultaneous multi-user uploads, and revoked code denial.
   3. `README.md` enables a fresh clone to run the app and documents setup, architecture and technical decisions, B2 CORS and lifecycle configuration, edge cases, and explicit limitations (already-issued links, link-issuance-only tracking, interrupted downloads past link expiry, no malware scanning).
-**Plans**: TBD
+**Plans**: 2/2 complete (6.1–6.2)
 
 ## Progress
 
@@ -115,5 +115,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 2. Verified Multipart Upload | 3/3 | Complete | 2026-12-29 |
 | 3. Progress, Retry & Resume | 2/2 | Complete | 2026-12-30 |
 | 4. Temporary Sharing & Download | 1/1 | Complete | 2026-12-30 |
-| 5. Revocation, Quotas, Cleanup & History | 0/TBD | Not started | - |
-| 6. Verification, Failure Testing & Documentation | 0/TBD | Not started | - |
+| 5. Revocation, Quotas, Cleanup & History | 2/2 | Complete | 2026-12-30 |
+| 6. Verification, Failure Testing & Documentation | 2/2 | Complete | 2026-12-30 |

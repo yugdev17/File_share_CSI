@@ -245,9 +245,23 @@ export async function abortUpload(fileId, { signal } = {}) {
   return res.data;
 }
 
+export async function revokeFile(fileId, { signal } = {}) {
+  const res = await api.post(
+    `/files/${fileId}/revoke`,
+    undefined,
+    signal ? { signal } : undefined
+  );
+  return res.data;
+}
+
 export async function deleteFile(fileId) {
   const res = await api.delete(`/files/${fileId}`);
   return res.data;
+}
+
+export async function listHistory({ signal } = {}) {
+  const res = await api.get('/history', signal ? { signal } : undefined);
+  return res.data.events;
 }
 
 export async function lookupShareCode(code) {

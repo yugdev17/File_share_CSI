@@ -38,16 +38,16 @@ Requirements for v1 release. Each maps to a Vertical MVP roadmap phase.
 
 ### Revocation, Quotas, Cleanup & History
 
-- [ ] **LIFE-01**: `POST /api/files/:id/revoke` transitions an owned `ready` file to `revoked` (blocking all new lookup/download requests) and logs a `revoke`/`success` event in `transfer_history`.
-- [ ] **LIFE-02**: `POST /api/files/init` reserves space inside a PostgreSQL transaction preventing concurrent bypass, enforcing `2 GiB` per user and `9.0 GiB` global cap across `uploading`, `completing`, and `ready` files.
-- [ ] **LIFE-03**: Overlap-guarded cleanup runs on server startup and every 15 minutes in-process to abort `uploading` files abandoned for 24+ hours (freeing quota) and delete expired/revoked B2 objects (updating status to `expired` when due); B2 incomplete-multipart lifecycle rule is documented.
-- [ ] **LIFE-04**: `GET /api/history` returns the latest 50 events (`upload`: `success`/`cancelled`/`failed`; `download`: `success`; `revoke`: `success`) for files owned by the logged-in user (including anonymous downloads), displayed inside the existing `DashboardPage.jsx` reusing existing theme components.
+- [x] **LIFE-01**: `POST /api/files/:id/revoke` transitions an owned `ready` file to `revoked` (blocking all new lookup/download requests) and logs a `revoke`/`success` event in `transfer_history`.
+- [x] **LIFE-02**: `POST /api/files/init` reserves space inside a PostgreSQL transaction preventing concurrent bypass, enforcing `2 GiB` per user and `9.0 GiB` global cap across `uploading`, `completing`, and `ready` files.
+- [x] **LIFE-03**: Overlap-guarded cleanup runs on server startup and every 15 minutes in-process to abort `uploading` files abandoned for 24+ hours (freeing quota) and delete expired/revoked B2 objects (updating status to `expired` when due); B2 incomplete-multipart lifecycle rule is documented.
+- [x] **LIFE-04**: `GET /api/history` returns the latest 50 events (`upload`: `success`/`cancelled`/`failed`; `download`: `success`; `revoke`: `success`) for files owned by the logged-in user (including anonymous downloads), displayed inside the existing `DashboardPage.jsx` reusing existing theme components.
 
 ### Verification, Failure Testing & Documentation
 
-- [ ] **QUAL-01**: Automated tests (unit/integration) cover auth/validation, ownership `404` isolation, transactional quota concurrency, idempotent init, atomic/concurrent complete, uniform share-code `404`s, cancel/revoke guards, and cleanup.
-- [ ] **QUAL-02**: End-to-end / failure-mode checks validate the Definition of Done: `500 MiB` SHA-256 round-trip, wrong-MD5 rejection, network drop/reconnect, refresh resume with missing parts only, simultaneous multi-user uploads, and revoked code denial.
-- [ ] **QUAL-03**: `README.md` enables a fresh clone to run the app and documents setup, architecture/technical decisions, B2 CORS & lifecycle config, all edge cases, and explicit limitations (already-issued links, link-issuance-only tracking, interrupted downloads past link expiry, no malware scanning).
+- [x] **QUAL-01**: Automated tests (unit/integration) cover auth/validation, ownership `404` isolation, transactional quota concurrency, idempotent init, atomic/concurrent complete, uniform share-code `404`s, cancel/revoke guards, and cleanup.
+- [x] **QUAL-02**: End-to-end / failure-mode checks validate the Definition of Done: `500 MiB` SHA-256 round-trip, wrong-MD5 rejection, network drop/reconnect, refresh resume with missing parts only, simultaneous multi-user uploads, and revoked code denial.
+- [x] **QUAL-03**: `README.md` enables a fresh clone to run the app and documents setup, architecture/technical decisions, B2 CORS & lifecycle config, all edge cases, and explicit limitations (already-issued links, link-issuance-only tracking, interrupted downloads past link expiry, no malware scanning).
 
 ## v2 Requirements
 
@@ -95,13 +95,13 @@ Which phases cover which requirements. Updated during roadmap creation.
 | SHAR-01 | Phase 4 | Complete |
 | SHAR-02 | Phase 4 | Complete |
 | SHAR-03 | Phase 4 | Complete |
-| LIFE-01 | Phase 5 | Pending |
-| LIFE-02 | Phase 5 | Pending |
-| LIFE-03 | Phase 5 | Pending |
-| LIFE-04 | Phase 5 | Pending |
-| QUAL-01 | Phase 6 | Pending |
-| QUAL-02 | Phase 6 | Pending |
-| QUAL-03 | Phase 6 | Pending |
+| LIFE-01 | Phase 5 | Complete |
+| LIFE-02 | Phase 5 | Complete |
+| LIFE-03 | Phase 5 | Complete |
+| LIFE-04 | Phase 5 | Complete |
+| QUAL-01 | Phase 6 | Complete |
+| QUAL-02 | Phase 6 | Complete |
+| QUAL-03 | Phase 6 | Complete |
 
 **Coverage:**
 - v1 requirements: 24 total

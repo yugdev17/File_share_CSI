@@ -129,7 +129,7 @@ export function ShareCodeInput({
             {isSuccess ? 'Share Key Verified' : isError ? 'Verification Failed' : title}
           </h3>
           <p className="text-xs text-muted-foreground max-w-xs leading-relaxed">
-            {isError && errorMessage ? errorMessage : subtitle}
+            {subtitle}
           </p>
         </div>
 
@@ -149,20 +149,18 @@ export function ShareCodeInput({
           )}
         />
 
-        <span className={cn(
-          'text-xs font-mono uppercase tracking-widest',
-          isSuccess ? 'text-emerald-400' : isError ? 'text-rose-400' : 'text-muted-foreground'
-        )}>
-          {isLoading
-            ? 'Verifying signature...'
-            : isSuccess
-              ? 'Signature matching complete'
-              : isError
-                ? 'Code invalid or expired'
-                : value.length === 0
-                  ? 'Awaiting key signature...'
-                  : `Entering signature: ${value.length} / 8`}
-        </span>
+        {(isLoading || isSuccess || isError) && (
+          <span className={cn(
+            'text-xs font-mono uppercase tracking-widest text-center',
+            isSuccess ? 'text-emerald-400' : isError ? 'text-rose-400' : 'text-muted-foreground'
+          )}>
+            {isLoading
+              ? 'Verifying signature...'
+              : isSuccess
+                ? 'Signature matching complete'
+                : errorMessage || 'Share code is invalid or no longer available'}
+          </span>
+        )}
       </div>
     </div>
   );
