@@ -3,10 +3,10 @@ gsd_state_version: '1.0'
 status: planning
 progress:
   total_phases: 6
-  completed_phases: 2
-  total_plans: 7
-  completed_plans: 7
-  percent: 33
+  completed_phases: 4
+  total_plans: 10
+  completed_plans: 10
+  percent: 67
 ---
 
 # Project State
@@ -16,16 +16,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-28)
 
 **Core value:** A logged-in sender can reliably upload a file of up to 500 MiB over an unreliable network—with verified per-part integrity and resumability—and share a temporary code that lets a recipient download the exact, uncorrupted file while enforcing strict ownership, storage quotas, and revocation.
-**Current focus:** Phase 1 — Foundation, Theme & Storage Verification
+**Current focus:** Phase 4 — Temporary Sharing & Download (complete; next: Phase 5)
 
 ## Current Position
 
-Phase: 2 of 6 (Verified Multipart Upload) — Complete
-Plan: 3 of 3 in current phase
-Status: Phase 2 complete; ready for user manual test & Phase 3 (Progress, Retry & Resume)
-Last activity: 2026-12-29 — Phase 2 complete (3/3 plans, 48/48 server tests, client build clean, live B2 9 MiB + wrong-MD5 + concurrent /complete + SHA-256 proof passed)
+Phase: 4 of 6 (Temporary Sharing & Download) — Complete
+Plan: 1 of 1 in current phase
+Status: Phase 4 complete; ready for user manual test & Phase 5 (Revocation, Quotas, Cleanup & History)
+Last activity: 2026-12-30 — Phase 4 complete (1/1 plan, 78/78 server tests, 20/20 uploadCore tests, client build clean)
 
-Progress: [███░░░░░░░] 33%
+Progress: [███████░░░] 67%
 
 ## Performance Metrics
 

@@ -181,7 +181,7 @@ export async function abortMultipartUpload({ key, uploadId }) {
 export async function getDownloadUrl({ key, filename, expiresIn = 300 }) {
   const client = getClient();
   // Sanitize filename for Content-Disposition: strip quotes, carriage returns, and newlines
-  const safeName = filename.replace(/[\\"\r\n]/g, '_').trim();
+  const safeName = String(filename ?? '').replace(/[\\"\r\n]/g, '_').trim() || 'download';
   
   const command = new GetObjectCommand({
     Bucket: process.env.B2_BUCKET_NAME,

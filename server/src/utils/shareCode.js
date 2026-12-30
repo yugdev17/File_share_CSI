@@ -1,13 +1,12 @@
-import { randomBytes } from 'crypto';
+import { randomInt } from 'crypto';
 
-const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const SHARE_CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+export const SHARE_CODE_LENGTH = 8;
 
-export function generateShareCode(length = 8) {
-  const buffer = randomBytes(length);
+export function generateShareCode(length = SHARE_CODE_LENGTH) {
   const result = [];
   for (let i = 0; i < length; i++) {
-    const idx = buffer.readUInt8(i) % ALPHABET.length;
-    result.push(ALPHABET[idx]);
+    result.push(SHARE_CODE_ALPHABET[randomInt(0, SHARE_CODE_ALPHABET.length)]);
   }
   return result.join('');
 }

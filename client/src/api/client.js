@@ -184,36 +184,64 @@ export async function listFiles() {
   return res.data.files;
 }
 
-export async function initUpload({ name, size, mimeType, partSize, idempotencyKey, expiresInHours, parts }) {
-  const res = await api.post('/files/init', {
-    name,
-    size,
-    mimeType,
-    partSize,
-    idempotencyKey,
-    expiresInHours,
-    parts,
-  });
+export async function getFile(fileId, { signal } = {}) {
+  const res = await api.get(`/files/${fileId}`, signal ? { signal } : undefined);
   return res.data;
 }
 
-export async function getPartUrl(fileId, partNumber) {
-  const res = await api.post(`/files/${fileId}/part-url`, { partNumber });
+export async function initUpload(
+  { name, size, mimeType, partSize, idempotencyKey, expiresInHours, parts },
+  { signal } = {}
+) {
+  const res = await api.post(
+    '/files/init',
+    {
+      name,
+      size,
+      mimeType,
+      partSize,
+      idempotencyKey,
+      expiresInHours,
+      parts,
+    },
+    signal ? { signal } : undefined
+  );
   return res.data;
 }
 
-export async function recordPart(fileId, { partNumber, size, md5, etag }) {
-  const res = await api.post(`/files/${fileId}/parts`, { partNumber, size, md5, etag });
+export async function getPartUrl(fileId, partNumber, { signal } = {}) {
+  const res = await api.post(
+    `/files/${fileId}/part-url`,
+    { partNumber },
+    signal ? { signal } : undefined
+  );
   return res.data;
 }
 
-export async function completeUpload(fileId) {
-  const res = await api.post(`/files/${fileId}/complete`);
+export async function recordPart(fileId, { partNumber, size, md5, etag }, { signal } = {}) {
+  const res = await api.post(
+    `/files/${fileId}/parts`,
+    { partNumber, size, md5, etag },
+    signal ? { signal } : undefined
+  );
   return res.data;
 }
 
-export async function abortUpload(fileId) {
-  const res = await api.post(`/files/${fileId}/abort`);
+export async function completeUpload(fileId, { signal } = {}) {
+  const res = await api.post(
+    `/files/${fileId}/complete`,
+    undefined,
+    signal ? { signal } : undefined
+  );
+  return res.data;
+}
+
+export async function abortUpload(fileId, { signal } = {}) {
+  const res = await api.post(
+    `/files/${fileId}/abort`,
+    undefined,
+    signal ? { signal } : undefined
+  );
   return res.data;
 }
 
@@ -223,11 +251,11 @@ export async function deleteFile(fileId) {
 }
 
 export async function lookupShareCode(code) {
-  const res = await api.get(`/share/${code}`);
+  const res = await api.get(`/share/${encodeURIComponent(code)}`);
   return res.data.file;
 }
 
 export async function getDownloadLink(code) {
-  const res = await api.post(`/share/${code}/download`);
+  const res = await api.post(`/share/${encodeURIComponent(code)}/download`);
   return res.data;
 }

@@ -147,6 +147,7 @@ describe('files router validation and auth', () => {
   it('returns 404 for invalid :id on all file routes without 500', async () => {
     const invalidIds = ['abc', '12abc', '0', '-5', '99999999999'];
     const routes = [
+      { method: 'GET', suffix: '' },
       { method: 'POST', suffix: '/part-url', body: { partNumber: 1 } },
       {
         method: 'POST',

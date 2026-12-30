@@ -1,17 +1,22 @@
 import SparkMD5 from 'spark-md5';
-import { initUpload, getPartUrl, recordPart, completeUpload } from '@/api/client';
+import {
+  initUpload,
+  getFile,
+  getPartUrl,
+  recordPart,
+  completeUpload,
+  abortUpload,
+} from '@/api/client';
+import {
+  PART_SIZE,
+  MAX_FILE_SIZE,
+  formatBytes,
+  createAbortError,
+  createUploadEngine,
+} from './uploadCore';
+import { browserChunkStore } from './uploadCache';
 
-export const PART_SIZE = 8 * 1024 * 1024; // 8 MiB
-export const MAX_FILE_SIZE = 500 * 1024 * 1024; // 500 MiB
-
-export function formatBytes(bytes) {
-  const num = Number(bytes);
-  if (!Number.isFinite(num) || num <= 0) return '0 Bytes';
-  const k = 1024;
-  const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.max(0, Math.min(Math.floor(Math.log(num) / Math.log(k)), sizes.length - 1));
-  return parseFloat((num / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-}
+const XHR_PART_TIMEOUT_MS = 180_000;
 
 export async function computeChunkMD5(chunk) {
   const arrayBuffer = await chunk.arrayBuffer();
@@ -19,113 +24,174 @@ export async function computeChunkMD5(chunk) {
   return btoa(rawBinary);
 }
 
-export async function uploadFile({ file, expiresInHours = 24, idempotencyKey: providedKey, onProgress, onInit, signal }) {
-  if (!file || file.size <= 0) {
-    throw new Error('File cannot be empty (0 bytes)');
-  }
-  if (file.size > MAX_FILE_SIZE) {
-    throw new Error('File must be 500 MB or smaller');
-  }
-
-  const idempotencyKey = providedKey || crypto.randomUUID();
-
-  // Slice one 8 MiB chunk at a time to build the manifest
-  const allChunks = [];
-  const manifestParts = [];
-  let offset = 0;
-  let partNumber = 1;
-  while (offset < file.size) {
+function putPartWithXHR({ url, blob, contentMd5, signal, onUploadProgress }) {
+  return new Promise((resolve, reject) => {
     if (signal?.aborted) {
-      throw new DOMException('Upload aborted', 'AbortError');
+      reject(createAbortError());
+      return;
     }
-    const length = Math.min(PART_SIZE, file.size - offset);
-    const chunkBlob = file.slice(offset, offset + length);
-    const md5 = await computeChunkMD5(chunkBlob);
-    manifestParts.push({ partNumber, size: length, md5 });
-    allChunks.push({ partNumber, offset, length, md5 });
-    offset += PART_SIZE;
-    partNumber++;
-  }
 
-  if (signal?.aborted) {
-    throw new DOMException('Upload aborted', 'AbortError');
-  }
+    const xhr = new XMLHttpRequest();
+    let settled = false;
 
-  // Start the upload with the verified part manifest
-  const upload = await initUpload({
-    name: file.name,
-    size: file.size,
-    mimeType: file.type || 'application/octet-stream',
-    partSize: PART_SIZE,
-    idempotencyKey,
-    expiresInHours,
-    parts: manifestParts,
+    const cleanup = () => {
+      signal?.removeEventListener('abort', handleAbort);
+    };
+
+    const settleResolve = (value) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+
+    const settleReject = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const handleAbort = () => {
+      xhr.abort();
+    };
+
+    signal?.addEventListener('abort', handleAbort, { once: true });
+
+    xhr.upload.onprogress = (e) => {
+      if (!settled && e.lengthComputable) {
+        onUploadProgress?.(e.loaded, e.total);
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const etag = xhr.getResponseHeader('ETag');
+        if (!etag) {
+          const err = new Error(
+            'Object store did not return ETag header. Ensure bucket CORS exposes ETag (ExposeHeaders: ["ETag"]).'
+          );
+          err.nonRetryable = true;
+          settleReject(err);
+          return;
+        }
+        settleResolve({ etag });
+        return;
+      }
+
+      if (xhr.status === 400) {
+        const err = new Error('Integrity check failed (corrupted data rejected by storage)');
+        err.status = 400;
+        err.responseText = xhr.responseText || '';
+        err.nonRetryable = true;
+        settleReject(err);
+        return;
+      }
+
+      const err = new Error(`Object store rejected part upload: ${xhr.status}`);
+      err.status = xhr.status;
+      err.responseText = xhr.responseText || '';
+      settleReject(err);
+    };
+
+    xhr.onerror = () => {
+      const err = new Error('Network error while uploading part');
+      err.isNetworkError = true;
+      settleReject(err);
+    };
+
+    xhr.ontimeout = () => {
+      const err = new Error('Timed out while uploading part');
+      err.status = 408;
+      err.isNetworkError = true;
+      settleReject(err);
+    };
+
+    xhr.onabort = () => {
+      settleReject(createAbortError());
+    };
+
+    try {
+      xhr.open('PUT', url, true);
+      xhr.timeout = XHR_PART_TIMEOUT_MS;
+      xhr.setRequestHeader('Content-MD5', contentMd5);
+      xhr.send(blob);
+    } catch (err) {
+      settleReject(err);
+    }
   });
-
-  const { file: fileRecord, uploadedParts = [] } = upload;
-  const fileId = fileRecord?.id;
-  if (!fileId) {
-    throw new Error('Server did not return a file ID on upload init.');
-  }
-
-  onInit?.(fileRecord);
-
-  const uploadedPartNumbers = new Set(uploadedParts.map((p) => Number(p.part_number)));
-  const pendingChunks = allChunks.filter((c) => !uploadedPartNumbers.has(c.partNumber));
-
-  if (pendingChunks.length === 0) {
-    // All parts already uploaded — nothing to do
-    onProgress?.(100);
-    if (signal?.aborted) {
-      throw new DOMException('Upload aborted', 'AbortError');
-    }
-    return completeUpload(fileId);
-  }
-
-  let completed = uploadedPartNumbers.size;
-  const totalParts = allChunks.length;
-
-  for (const chunk of pendingChunks) {
-    if (signal?.aborted) {
-      throw new DOMException('Upload aborted', 'AbortError');
-    }
-
-    // Get signed URL from backend bound to manifest Content-MD5 and Content-Length
-    const { url, contentMd5 } = await getPartUrl(fileId, chunk.partNumber);
-    const effectiveMd5 = contentMd5 || chunk.md5;
-    const chunkBlob = file.slice(chunk.offset, chunk.offset + chunk.length);
-
-    // PUT directly to object store with signed Content-MD5 header
-    const putRes = await fetch(url, {
-      method: 'PUT',
-      headers: { 'Content-MD5': effectiveMd5 },
-      body: chunkBlob,
-      signal,
-    });
-
-    if (!putRes.ok) {
-      throw new Error(
-        putRes.status === 400
-          ? `Integrity check failed on part ${chunk.partNumber} (corrupted data rejected by storage)`
-          : `Object store rejected part ${chunk.partNumber}: ${putRes.status}`
-      );
-    }
-
-    const etag = putRes.headers.get('ETag');
-    if (!etag) {
-      throw new Error(
-        'Object store did not return ETag header. Ensure bucket CORS exposes ETag (ExposeHeaders: ["ETag"]).'
-      );
-    }
-
-    await recordPart(fileId, { partNumber: chunk.partNumber, size: chunk.length, md5: effectiveMd5, etag });
-
-    completed++;
-    onProgress?.(Math.round((completed / totalParts) * 100));
-  }
-
-  if (signal?.aborted) {
-    throw new DOMException('Upload aborted', 'AbortError');
-  }
-  return await completeUpload(fileId);
 }
+
+function isOnline() {
+  return typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+}
+
+function waitForOnline(signal) {
+  if (isOnline()) {
+    return Promise.resolve();
+  }
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError());
+  }
+
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      window.removeEventListener('online', handleOnline);
+      signal?.removeEventListener('abort', handleAbort);
+    };
+
+    const handleOnline = () => {
+      cleanup();
+      resolve();
+    };
+
+    const handleAbort = () => {
+      cleanup();
+      reject(createAbortError());
+    };
+
+    window.addEventListener('online', handleOnline, { once: true });
+    signal?.addEventListener('abort', handleAbort, { once: true });
+  });
+}
+
+function sleepWithAbort(ms, signal) {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError());
+  }
+
+  return new Promise((resolve, reject) => {
+    const handleAbort = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', handleAbort);
+      reject(createAbortError());
+    };
+
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', handleAbort);
+      resolve();
+    }, ms);
+
+    signal?.addEventListener('abort', handleAbort, { once: true });
+  });
+}
+
+const engine = createUploadEngine({
+  initUpload,
+  getFile,
+  getPartUrl,
+  recordPart,
+  completeUpload,
+  abortUpload,
+  putPart: putPartWithXHR,
+  computeMd5: computeChunkMD5,
+  isOnline,
+  waitForOnline,
+  sleep: sleepWithAbort,
+  chunkStore: browserChunkStore,
+});
+
+export { PART_SIZE, MAX_FILE_SIZE, formatBytes };
+export const uploadFile = engine.uploadFile;
+export const resumeUpload = engine.resumeUpload;
+export const resumeCachedUpload = engine.resumeCachedUpload;

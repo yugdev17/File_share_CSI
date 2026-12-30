@@ -106,7 +106,7 @@ function verifyCompleteParts(partsRows, file) {
 }
 
 function toPublicFile(file) {
-  return {
+  const pub = {
     id: file.id,
     name: file.name,
     size: file.size,
@@ -116,6 +116,10 @@ function toPublicFile(file) {
     share_code: file.share_code,
     expires_at: file.expires_at,
   };
+  if (file.created_at !== undefined) {
+    pub.created_at = file.created_at;
+  }
+  return pub;
 }
 
 export function createFilesRouter({ dbPool = pool, storage = defaultStorage, codeGen = generateShareCode } = {}) {
@@ -609,7 +613,7 @@ export function createFilesRouter({ dbPool = pool, storage = defaultStorage, cod
 
   /**
    * POST /api/files/:id/abort
-   * Purpose: Cancel an upload in progress
+   * Purpose: Safely cancel an upload in progress without affecting finalized or concurrent uploads
    */
   router.post('/:id/abort', async (req, res) => {
     const fileId = parseFileId(req.params.id);
@@ -618,34 +622,73 @@ export function createFilesRouter({ dbPool = pool, storage = defaultStorage, cod
 
     try {
       const result = await dbPool.query(
-        'SELECT storage_key, upload_id, status FROM files WHERE id = $1 AND owner_id = $2',
+        'SELECT id, name, size, mime_type, storage_key, upload_id, part_size, status, share_code, expires_at FROM files WHERE id = $1 AND owner_id = $2',
         [fileId, userId]
       );
 
       if (result.rows.length === 0) return res.status(404).json({ error: 'File not found' });
       const file = result.rows[0];
 
-      if (file.status === 'uploading' && file.upload_id) {
-        try {
-          await storage.abortMultipartUpload({ key: file.storage_key, uploadId: file.upload_id });
-        } catch (err) {
-          console.warn('Abort failed (might already be aborted):', err.message);
-        }
+      if (file.status === 'cancelled') {
+        return res.status(200).json({ file: toPublicFile(file) });
       }
 
-      await dbPool.query("UPDATE files SET status = 'failed' WHERE id = $1", [fileId]);
-      
-      await dbPool.query(
-        "INSERT INTO transfer_history (file_id, user_id, type, result) VALUES ($1, $2, 'upload', 'aborted')",
+      if (file.status !== 'uploading') {
+        return res.status(409).json({ error: `Cannot abort upload in status: ${file.status}` });
+      }
+
+      const claimRes = await dbPool.query(
+        `UPDATE files
+         SET status = 'cancelled'
+         WHERE id = $1 AND owner_id = $2 AND status = 'uploading'
+         RETURNING id, name, size, mime_type, part_size, status, share_code, expires_at`,
         [fileId, userId]
       );
 
-      const updated = await dbPool.query(
-        'SELECT id, name, size, status FROM files WHERE id = $1',
-        [fileId]
+      if (claimRes.rows.length === 0) {
+        const latestRes = await dbPool.query(
+          'SELECT id, name, size, mime_type, part_size, status, share_code, expires_at FROM files WHERE id = $1 AND owner_id = $2',
+          [fileId, userId]
+        );
+        if (latestRes.rows.length === 0) {
+          return res.status(404).json({ error: 'File not found' });
+        }
+        const latest = latestRes.rows[0];
+        if (latest.status === 'cancelled') {
+          return res.status(200).json({ file: toPublicFile(latest) });
+        }
+        return res.status(409).json({ error: `Cannot abort upload in status: ${latest.status}` });
+      }
+
+      const tasks = [];
+      if (file.upload_id) {
+        tasks.push(
+          (async () => {
+            try {
+              await storage.abortMultipartUpload({ key: file.storage_key, uploadId: file.upload_id });
+            } catch (err) {
+              console.warn('Abort failed (might already be aborted):', err?.message);
+            }
+          })()
+        );
+      }
+
+      tasks.push(
+        (async () => {
+          try {
+            await dbPool.query(
+              "INSERT INTO transfer_history (file_id, user_id, type, result) VALUES ($1, $2, 'upload', 'cancelled')",
+              [fileId, userId]
+            );
+          } catch (histErr) {
+            console.warn('History insert failed after abort:', histErr?.message);
+          }
+        })()
       );
 
-      res.json({ file: updated.rows[0] });
+      await Promise.all(tasks);
+
+      return res.status(200).json({ file: toPublicFile(claimRes.rows[0]) });
     } catch (err) {
       console.error('Abort error:', err);
       res.status(500).json({ error: 'Failed to abort upload' });
@@ -670,6 +713,129 @@ export function createFilesRouter({ dbPool = pool, storage = defaultStorage, cod
   });
 
   /**
+   * GET /api/files/:id
+   * Purpose: Fetch file status and reconcile in-progress uploads against Backblaze B2 listParts
+   */
+  router.get('/:id', async (req, res) => {
+    const fileId = parseFileId(req.params.id);
+    if (!fileId) return res.status(404).json({ error: 'File not found' });
+    const userId = req.session.userId;
+
+    try {
+      const fileRes = await dbPool.query(
+        'SELECT id, name, size, mime_type, storage_key, upload_id, part_size, status, share_code, expires_at, created_at FROM files WHERE id = $1 AND owner_id = $2',
+        [fileId, userId]
+      );
+
+      if (fileRes.rows.length === 0) return res.status(404).json({ error: 'File not found' });
+      let activeFile = fileRes.rows[0];
+
+      const partsRes = await dbPool.query(
+        'SELECT part_number, size, md5, etag FROM parts WHERE file_id = $1 ORDER BY part_number ASC',
+        [fileId]
+      );
+      let partsRows = partsRes.rows;
+
+      if (activeFile.status === 'uploading' && activeFile.upload_id) {
+        let b2Parts;
+        try {
+          b2Parts = await storage.listParts({
+            key: activeFile.storage_key,
+            uploadId: activeFile.upload_id,
+          });
+        } catch (err) {
+          if (!isNoSuchUploadError(err)) {
+            throw err;
+          }
+          const latestRes = await dbPool.query(
+            'SELECT id, name, size, mime_type, part_size, status, share_code, expires_at, created_at FROM files WHERE id = $1 AND owner_id = $2',
+            [fileId, userId]
+          );
+          if (latestRes.rows.length === 0) {
+            return res.status(404).json({ error: 'File not found' });
+          }
+          const latest = latestRes.rows[0];
+          if (latest.status !== 'uploading') {
+            const latestPartsRes = await dbPool.query(
+              'SELECT part_number, size, md5, etag FROM parts WHERE file_id = $1 ORDER BY part_number ASC',
+              [fileId]
+            );
+            const latestParts = latestPartsRes.rows;
+            return res.status(200).json({
+              file: toPublicFile(latest),
+              parts: latestParts,
+              uploadedParts: latestParts.filter((p) => Boolean(p.etag)),
+            });
+          }
+          return res.status(409).json({ error: 'Upload session no longer exists in storage' });
+        }
+
+        if (Array.isArray(b2Parts)) {
+          const partByNumber = new Map(partsRows.map((row) => [Number(row.part_number), row]));
+
+          for (const b2Part of b2Parts) {
+            const partNum = Number(b2Part?.PartNumber);
+            const b2Size = Number(b2Part?.Size);
+            const cleanEtag = typeof b2Part?.ETag === 'string' ? b2Part.ETag.trim() : '';
+            const dbPart = partByNumber.get(partNum);
+
+            const isValidEtag =
+              cleanEtag.length > 0 &&
+              cleanEtag.length <= 256 &&
+              !/[\s\x00-\x1f\x7f]/.test(cleanEtag);
+
+            if (!dbPart || b2Size !== Number(dbPart.size) || !isValidEtag || dbPart.etag === cleanEtag) {
+              continue;
+            }
+
+            // Treat Backblaze B2 listParts as authoritative so stale DB ETags self-heal on reconciliation
+            const updateRes = await dbPool.query(
+              `UPDATE parts p
+               SET etag = $1
+               FROM files f
+               WHERE p.file_id = $2
+                 AND p.part_number = $3
+                 AND f.id = p.file_id
+                 AND f.owner_id = $4
+                 AND f.status = 'uploading'
+               RETURNING p.part_number, p.size, p.md5, p.etag`,
+              [cleanEtag, fileId, partNum, userId]
+            );
+
+            if (updateRes.rows.length === 1) {
+              dbPart.etag = updateRes.rows[0].etag;
+            } else {
+              const latestRes = await dbPool.query(
+                'SELECT id, name, size, mime_type, part_size, status, share_code, expires_at, created_at FROM files WHERE id = $1 AND owner_id = $2',
+                [fileId, userId]
+              );
+              if (latestRes.rows.length === 0) {
+                return res.status(404).json({ error: 'File not found' });
+              }
+              activeFile = latestRes.rows[0];
+              const latestPartsRes = await dbPool.query(
+                'SELECT part_number, size, md5, etag FROM parts WHERE file_id = $1 ORDER BY part_number ASC',
+                [fileId]
+              );
+              partsRows = latestPartsRes.rows;
+              break;
+            }
+          }
+        }
+      }
+
+      return res.status(200).json({
+        file: toPublicFile(activeFile),
+        parts: partsRows,
+        uploadedParts: partsRows.filter((p) => Boolean(p.etag)),
+      });
+    } catch (err) {
+      console.error('Get file status error:', err);
+      return res.status(500).json({ error: 'Failed to fetch upload status' });
+    }
+  });
+
+  /**
    * DELETE /api/files/:id
    * Purpose: Remove a file record and storage object
    */
@@ -687,18 +853,67 @@ export function createFilesRouter({ dbPool = pool, storage = defaultStorage, cod
       if (result.rows.length === 0) return res.status(404).json({ error: 'File not found' });
       const file = result.rows[0];
 
-      if (file.status === 'uploading' && file.upload_id) {
-        try {
-          await storage.abortMultipartUpload({ key: file.storage_key, uploadId: file.upload_id });
-        } catch (err) {}
-      } else if (file.status === 'ready' || file.status === 'revoked') {
-        try {
-          await storage.deleteObject({ key: file.storage_key });
-        } catch (err) {}
+      if (file.status === 'completing') {
+        return res.status(409).json({ error: 'Cannot delete file while completion is in progress' });
       }
 
-      await dbPool.query('DELETE FROM parts WHERE file_id = $1', [fileId]);
-      await dbPool.query('DELETE FROM files WHERE id = $1', [fileId]);
+      let expectedDeleteStatus = file.status;
+
+      if (file.status === 'uploading') {
+        const claimRes = await dbPool.query(
+          `UPDATE files
+           SET status = 'cancelled'
+           WHERE id = $1 AND owner_id = $2 AND status = 'uploading'
+           RETURNING id`,
+          [fileId, userId]
+        );
+        if (claimRes.rows.length === 0) {
+          return res.status(409).json({ error: 'Cannot delete file while its status is changing' });
+        }
+        expectedDeleteStatus = 'cancelled';
+
+        if (file.upload_id) {
+          try {
+            await storage.abortMultipartUpload({ key: file.storage_key, uploadId: file.upload_id });
+          } catch (err) {
+            if (isNoSuchUploadError(err) || isNotFoundStorageError(err)) {
+              console.warn('Abort failed during delete (already absent):', err.message);
+            } else {
+              try {
+                await dbPool.query(
+                  `UPDATE files
+                   SET status = 'uploading'
+                   WHERE id = $1 AND owner_id = $2 AND status = 'cancelled'`,
+                  [fileId, userId]
+                );
+              } catch (restoreErr) {
+                console.warn('Failed to restore status after delete abort error:', restoreErr.message);
+              }
+              console.error('Delete abort error:', err);
+              return res.status(500).json({ error: 'Failed to abort upload in storage. Please try again.' });
+            }
+          }
+        }
+      } else if (file.status === 'ready' || file.status === 'revoked' || file.status === 'expired') {
+        try {
+          await storage.deleteObject({ key: file.storage_key });
+        } catch (err) {
+          if (isNotFoundStorageError(err)) {
+            console.warn('Delete object already absent in storage:', err.message);
+          } else {
+            console.error('Delete object error:', err);
+            return res.status(500).json({ error: 'Failed to delete file from storage. Please try again.' });
+          }
+        }
+      }
+
+      const deleteRes = await dbPool.query(
+        'DELETE FROM files WHERE id = $1 AND owner_id = $2 AND status = $3 RETURNING id',
+        [fileId, userId, expectedDeleteStatus]
+      );
+      if (deleteRes.rows.length === 0) {
+        return res.status(409).json({ error: 'Cannot delete file because its status changed' });
+      }
 
       res.json({ success: true });
     } catch (err) {

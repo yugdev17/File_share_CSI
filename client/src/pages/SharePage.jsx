@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { Share2, Copy, Check, ArrowLeft } from 'lucide-react';
@@ -20,47 +20,94 @@ export default function SharePage() {
   const [downloading, setDownloading] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  const isMountedRef = useRef(true);
+  const copyTimerRef = useRef(null);
+  const lookupSeqRef = useRef(0);
+  const skipNextUrlCodeRef = useRef(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const lookup = useCallback(async (c) => {
     const clean = String(c || '').trim().toUpperCase();
     if (clean.length !== 8) return;
+    const reqSeq = ++lookupSeqRef.current;
     setLoading(true);
     setErrorMessage('');
     setFile(null);
     try {
       const data = await lookupShareCode(clean);
+      if (!isMountedRef.current || reqSeq !== lookupSeqRef.current) return;
       setFile(data);
       setStatus('success');
       if (codeFromUrl?.toUpperCase() !== clean) {
+        skipNextUrlCodeRef.current = clean;
         navigate(`/s/${clean}`, { replace: true });
       }
     } catch (err) {
+      if (!isMountedRef.current || reqSeq !== lookupSeqRef.current) return;
       const statusCode = err.response?.status || 0;
+      const serverMsg = err.response?.data?.error;
       setStatus('error');
-      setErrorMessage(
-        statusCode === 410
-          ? 'This share code has expired.'
-          : 'Invalid share code. Please check and try again.'
-      );
+      if (statusCode === 429) {
+        setErrorMessage(serverMsg || 'Too many code lookups. Try again in a minute.');
+      } else if (statusCode === 404) {
+        setErrorMessage(serverMsg || 'Share code is invalid or no longer available');
+      } else {
+        setErrorMessage(serverMsg || 'Failed to look up share code. Please try again.');
+      }
     } finally {
-      setLoading(false);
+      if (isMountedRef.current && reqSeq === lookupSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [codeFromUrl, navigate]);
 
   useEffect(() => {
     if (codeFromUrl) {
       const upper = String(codeFromUrl).trim().toUpperCase();
+      if (skipNextUrlCodeRef.current === upper) {
+        skipNextUrlCodeRef.current = null;
+        return;
+      }
       setCode(upper);
       if (upper.length === 8) {
         lookup(upper);
+      } else {
+        lookupSeqRef.current += 1;
+        setLoading(false);
+        setFile(null);
+        setStatus('error');
+        setErrorMessage('Share code is invalid or no longer available');
       }
+    } else {
+      skipNextUrlCodeRef.current = null;
+      lookupSeqRef.current += 1;
+      setLoading(false);
+      setCode('');
+      setFile(null);
+      setStatus('idle');
+      setErrorMessage('');
+      setCopied(false);
     }
   }, [codeFromUrl, lookup]);
 
   const handleCodeChange = useCallback((upper) => {
+    skipNextUrlCodeRef.current = null;
     setCode(upper);
     setErrorMessage('');
     setCopied(false);
     if (upper.length < 8) {
+      lookupSeqRef.current += 1;
+      setLoading(false);
       setFile(null);
       setStatus('idle');
     }
@@ -72,9 +119,18 @@ export default function SharePage() {
 
   const handleCopy = async () => {
     const ok = await copyToClipboard(`${window.location.origin}/s/${code}`);
+    if (!isMountedRef.current) return;
     if (ok) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) {
+          setCopied(false);
+        }
+        copyTimerRef.current = null;
+      }, 2000);
     } else {
       setErrorMessage('Could not copy link to clipboard.');
     }
@@ -94,9 +150,22 @@ export default function SharePage() {
       a.click();
       document.body.removeChild(a);
     } catch (err) {
-      setErrorMessage('Failed to start download. Please try again.');
+      if (!isMountedRef.current) return;
+      const statusCode = err.response?.status || 0;
+      const serverMsg = err.response?.data?.error;
+      if (statusCode === 429) {
+        setErrorMessage(serverMsg || 'Too many code lookups. Try again in a minute.');
+      } else if (statusCode === 404) {
+        setFile(null);
+        setStatus('error');
+        setErrorMessage(serverMsg || 'Share code is invalid or no longer available');
+      } else {
+        setErrorMessage(serverMsg || 'Failed to start download. Please try again.');
+      }
     } finally {
-      setDownloading(false);
+      if (isMountedRef.current) {
+        setDownloading(false);
+      }
     }
   };
 

@@ -24,17 +24,17 @@ Requirements for v1 release. Each maps to a Vertical MVP roadmap phase.
 
 ### Progress, Retry & Resume
 
-- [ ] **RESM-01**: Browser uploads up to 3 parts concurrently using `XMLHttpRequest` with live aggregate progress display, preventing accidental concurrent `startUpload` collisions from overwriting active upload state.
-- [ ] **RESM-02**: Failed part uploads retry up to 5 times with exponential backoff and random jitter; expired presigned part URLs are transparently refreshed via `POST /api/files/:id/part-url`.
-- [ ] **RESM-03**: Upload automatically pauses when the browser goes offline and resumes when connectivity returns without losing completed parts.
-- [ ] **RESM-04**: `GET /api/files/:id` returns upload status, part manifest, and reconciles DB records against Backblaze B2's `ListParts` response so parts whose HTTP reply was lost are not re-sent.
-- [ ] **RESM-05**: After a browser refresh, a sender can pick an unfinished upload and re-select the file; all recomputed `8 MiB` part MD5s must match stored hashes (rejecting a different file), and only missing parts are uploaded. Cancelling mid-upload (including before `init` completes) aborts cleanly, moves status to `cancelled`, and never corrupts `ready` files.
+- [x] **RESM-01**: Browser uploads up to 3 parts concurrently using `XMLHttpRequest` with live aggregate progress display, preventing accidental concurrent `startUpload` collisions from overwriting active upload state.
+- [x] **RESM-02**: Failed part uploads retry up to 5 times with exponential backoff and random jitter; expired presigned part URLs are transparently refreshed via `POST /api/files/:id/part-url`.
+- [x] **RESM-03**: Upload automatically pauses when the browser goes offline and resumes when connectivity returns without losing completed parts.
+- [x] **RESM-04**: `GET /api/files/:id` returns upload status, part manifest, and reconciles DB records against Backblaze B2's `ListParts` response so parts whose HTTP reply was lost are not re-sent.
+- [x] **RESM-05**: After a browser refresh, a sender can pick an unfinished upload and re-select the file; all recomputed `8 MiB` part MD5s must match stored hashes (rejecting a different file), and only missing parts are uploaded. Cancelling mid-upload (including before `init` completes) aborts cleanly, moves status to `cancelled`, and never corrupts `ready` files.
 
 ### Temporary Sharing & Download
 
-- [ ] **SHAR-01**: Completed uploads receive a unique, never-reused 8-character code from `23456789ABCDEFGHJKMNPQRSTUVWXYZ` generated with a CSPRNG, retrying on collision.
-- [ ] **SHAR-02**: `POST /api/share/:code/download` validates status and expiry, returns a 5-minute presigned `GetObjectCommand` URL downloading as an attachment, and records link issuance in `transfer_history`.
-- [ ] **SHAR-03**: Invalid, expired, and revoked codes return the identical HTTP `404` `{ error: "Share code is invalid or no longer available" }` on both `GET /api/share/:code` and `POST /api/share/:code/download`; double lookup and `429` error handling bugs in `SharePage.jsx` are fixed.
+- [x] **SHAR-01**: Completed uploads receive a unique, never-reused 8-character code from `23456789ABCDEFGHJKMNPQRSTUVWXYZ` generated with a CSPRNG, retrying on collision.
+- [x] **SHAR-02**: `POST /api/share/:code/download` validates status and expiry, returns a 5-minute presigned `GetObjectCommand` URL downloading as an attachment, and records link issuance in `transfer_history`.
+- [x] **SHAR-03**: Invalid, expired, and revoked codes return the identical HTTP `404` `{ error: "Share code is invalid or no longer available" }` on both `GET /api/share/:code` and `POST /api/share/:code/download`; double lookup and `429` error handling bugs in `SharePage.jsx` are fixed.
 
 ### Revocation, Quotas, Cleanup & History
 
@@ -87,14 +87,14 @@ Which phases cover which requirements. Updated during roadmap creation.
 | UPLD-03 | Phase 2 | Complete |
 | UPLD-04 | Phase 2 | Complete |
 | UPLD-05 | Phase 2 | Complete |
-| RESM-01 | Phase 3 | Pending |
-| RESM-02 | Phase 3 | Pending |
-| RESM-03 | Phase 3 | Pending |
-| RESM-04 | Phase 3 | Pending |
-| RESM-05 | Phase 3 | Pending |
-| SHAR-01 | Phase 4 | Pending |
-| SHAR-02 | Phase 4 | Pending |
-| SHAR-03 | Phase 4 | Pending |
+| RESM-01 | Phase 3 | Complete |
+| RESM-02 | Phase 3 | Complete |
+| RESM-03 | Phase 3 | Complete |
+| RESM-04 | Phase 3 | Complete |
+| RESM-05 | Phase 3 | Complete |
+| SHAR-01 | Phase 4 | Complete |
+| SHAR-02 | Phase 4 | Complete |
+| SHAR-03 | Phase 4 | Complete |
 | LIFE-01 | Phase 5 | Pending |
 | LIFE-02 | Phase 5 | Pending |
 | LIFE-03 | Phase 5 | Pending |

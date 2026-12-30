@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence } from 'motion/react';
 import { getMe, logout, onUnauthorized, subscribeAuthChanges } from '@/api/client';
+import { clearUserUploadCache } from '@/utils/uploadCache';
 import LoginPage from '@/pages/LoginPage';
 import DashboardPage from '@/pages/DashboardPage';
 import SharePage from '@/pages/SharePage';
@@ -32,10 +33,16 @@ export default function App() {
   const location = useLocation();
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const userRef = useRef(user);
   const isMountedRef = useRef(true);
   const syncInFlightRef = useRef(false);
   const resyncQueuedRef = useRef(false);
   const syncSeqRef = useRef(0);
+
+  const updateUser = useCallback((nextUser) => {
+    userRef.current = nextUser;
+    setUser(nextUser);
+  }, []);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -58,14 +65,19 @@ export default function App() {
           const nextUser = await getMe();
           if (!isMountedRef.current) return;
           if (seq !== syncSeqRef.current) continue;
-          setUser((prev) =>
-            prev && prev.id === nextUser.id && prev.email === nextUser.email ? prev : nextUser
-          );
+          const prev = userRef.current;
+          if (prev && prev.id != null && prev.id !== nextUser.id) {
+            clearUserUploadCache(prev.id);
+          }
+          if (!prev || prev.id !== nextUser.id || prev.email !== nextUser.email) {
+            updateUser(nextUser);
+          }
         } catch (err) {
           if (!isMountedRef.current) return;
           if (seq !== syncSeqRef.current) continue;
           if (err?.response?.status === 401) {
-            setUser(null);
+            clearUserUploadCache(userRef.current?.id);
+            updateUser(null);
           }
         }
       } while (resyncQueuedRef.current && isMountedRef.current);
@@ -73,17 +85,17 @@ export default function App() {
       if (!isMountedRef.current) resyncQueuedRef.current = false;
       syncInFlightRef.current = false;
     }
-  }, []);
+  }, [updateUser]);
 
   useEffect(() => {
     let active = true;
     const seq = ++syncSeqRef.current;
     getMe()
       .then((nextUser) => {
-        if (active && seq === syncSeqRef.current) setUser(nextUser);
+        if (active && seq === syncSeqRef.current) updateUser(nextUser);
       })
       .catch(() => {
-        if (active && seq === syncSeqRef.current) setUser(null);
+        if (active && seq === syncSeqRef.current) updateUser(null);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -91,14 +103,15 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [updateUser]);
 
   useEffect(() => {
     const unsubscribeAuth = subscribeAuthChanges((event) => {
       if (event?.type === 'logout') {
+        clearUserUploadCache(userRef.current?.id);
         syncSeqRef.current += 1;
         resyncQueuedRef.current = false;
-        setUser(null);
+        updateUser(null);
       } else {
         syncSession();
       }
@@ -127,15 +140,16 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [syncSession]);
+  }, [syncSession, updateUser]);
 
   const handleAuth = useCallback((nextUser) => {
     syncSeqRef.current += 1;
     resyncQueuedRef.current = false;
-    setUser(nextUser);
-  }, []);
+    updateUser(nextUser);
+  }, [updateUser]);
 
   const handleLogout = useCallback(async () => {
+    const currentUserId = userRef.current?.id;
     try {
       await logout();
     } catch (err) {
@@ -143,10 +157,11 @@ export default function App() {
         throw err;
       }
     }
+    clearUserUploadCache(currentUserId);
     syncSeqRef.current += 1;
     resyncQueuedRef.current = false;
-    setUser(null);
-  }, []);
+    updateUser(null);
+  }, [updateUser]);
 
   if (loading) {
     return (
@@ -156,9 +171,14 @@ export default function App() {
     );
   }
 
+  const routeKey =
+    location.pathname === '/share' || location.pathname.startsWith('/s/')
+      ? '/share'
+      : location.pathname;
+
   return (
     <AnimatePresence mode="wait">
-      <Routes location={location} key={location.pathname}>
+      <Routes location={location} key={routeKey}>
         <Route
           path="/login"
           element={user ? <Navigate to="/" replace /> : <LoginPage onAuth={handleAuth} />}

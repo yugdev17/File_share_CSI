@@ -20,8 +20,8 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Foundation, Theme & Storage Verification** - Document the existing UI theme before any UI edits, verify Backblaze B2 multipart/CORS/checksum behavior end-to-end, and harden auth, cookies, rate limits, validation, and same-origin static serving.
 - [x] **Phase 2: Verified Multipart Upload** - Upgrade multipart upload to `8 MiB` chunks with up-front MD5 manifests, idempotent init, signed `Content-MD5` + `Content-Length` part URLs, strict ownership `404` checks, and atomic completion with `HeadObject` size verification.
-- [ ] **Phase 3: Progress, Retry & Resume** - Add 3-way concurrent `XMLHttpRequest` uploads with live progress, jittered retries and URL refresh, offline pause/resume, B2 `ListParts` reconciliation (`GET /api/files/:id`), cross-refresh MD5-verified resume, and safe cancellation.
-- [ ] **Phase 4: Temporary Sharing & Download** - Harden CSPRNG 8-character share codes, 5-minute presigned attachment downloads with history logging, uniform HTTP `404` responses across invalid/expired/revoked codes, and `SharePage.jsx` lookup/`429` fixes.
+- [x] **Phase 3: Progress, Retry & Resume** - Add 3-way concurrent `XMLHttpRequest` uploads with live progress, jittered retries and URL refresh, offline pause/resume, B2 `ListParts` reconciliation (`GET /api/files/:id`), cross-refresh MD5-verified resume, and safe cancellation.
+- [x] **Phase 4: Temporary Sharing & Download** - Harden CSPRNG 8-character share codes, 5-minute presigned attachment downloads with history logging, uniform HTTP `404` responses across invalid/expired/revoked codes, and `SharePage.jsx` lookup/`429` fixes.
 - [ ] **Phase 5: Revocation, Quotas, Cleanup & History** - Deliver owner-scoped revocation (`POST /api/files/:id/revoke`), transactional `2 GiB` / `9.0 GiB` quotas, startup + 15-minute overlap-guarded cleanup (plus B2 lifecycle guidance), and `GET /api/history` inside `DashboardPage.jsx`.
 - [ ] **Phase 6: Verification, Failure Testing & Documentation** - Add automated unit/integration tests, run end-to-end failure-mode checks for the Definition of Done (including `500 MiB` SHA-256 round-trip), and write a complete `README.md`.
 
@@ -65,7 +65,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. Going offline pauses active uploads automatically, and coming back online resumes without losing completed parts.
   4. `GET /api/files/:id` returns upload status and part manifest reconciled against Backblaze B2 `ListParts`, so parts whose HTTP response was lost are not re-sent.
   5. After a browser refresh, the sender can choose an unfinished upload and re-select the file; mismatched part MD5s reject the wrong file, matching MD5s upload only missing parts, and cancelling mid-upload (including before `init` completes) moves status to `cancelled` without ever corrupting `ready` files.
-**Plans**: TBD
+**Plans**: 2/2 complete (3.1–3.2)
 **UI hint**: yes
 
 ### Phase 4: Temporary Sharing & Download
@@ -77,7 +77,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   1. Every completed upload receives a unique, never-reused 8-character code from `23456789ABCDEFGHJKMNPQRSTUVWXYZ` generated with a CSPRNG, retrying automatically on collision.
   2. Anonymous recipient clicking download on a valid active code receives a 5-minute presigned `GetObjectCommand` attachment URL, and link issuance is recorded in `transfer_history`.
   3. Invalid, expired, and revoked codes return the identical HTTP `404` `{ error: "Share code is invalid or no longer available" }` on both `GET /api/share/:code` and `POST /api/share/:code/download`; entering a code on `/share` sends a single lookup request, and `429` responses show a clear rate-limit message.
-**Plans**: TBD
+**Plans**: 1/1 complete (4.1)
 **UI hint**: yes
 
 ### Phase 5: Revocation, Quotas, Cleanup & History
@@ -113,7 +113,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 |-------|----------------|--------|-----------|
 | 1. Foundation, Theme & Storage Verification | 4/4 | Complete | 2026-12-28 |
 | 2. Verified Multipart Upload | 3/3 | Complete | 2026-12-29 |
-| 3. Progress, Retry & Resume | 0/TBD | Not started | - |
-| 4. Temporary Sharing & Download | 0/TBD | Not started | - |
+| 3. Progress, Retry & Resume | 2/2 | Complete | 2026-12-30 |
+| 4. Temporary Sharing & Download | 1/1 | Complete | 2026-12-30 |
 | 5. Revocation, Quotas, Cleanup & History | 0/TBD | Not started | - |
 | 6. Verification, Failure Testing & Documentation | 0/TBD | Not started | - |
