@@ -12,6 +12,8 @@ import { getCookieOptions } from './config/cookies.js';
 import authRouter, { createAuthRouter } from './api/auth.js';
 import filesRouter from './api/files.js';
 import shareRouter from './api/share.js';
+import historyRouter, { createHistoryRouter } from './api/history.js';
+import { startCleanupScheduler } from './services/cleanup.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -63,6 +65,7 @@ export function createApp({ sessionStore, sessionSecret, isProduction, clientDis
   app.use('/api/auth', dbPool ? createAuthRouter({ dbPool }) : authRouter);
   app.use('/api/files', filesRouter);
   app.use('/api/share', shareRouter);
+  app.use('/api/history', dbPool ? createHistoryRouter({ dbPool }) : historyRouter);
 
   // Return JSON 404 for unknown API routes before SPA fallback
   app.use('/api', (req, res) => {
@@ -118,9 +121,22 @@ if (isMain) {
 
   const port = process.env.PORT || 3000;
   app = createApp();
-  app.listen(port, () => {
+  const cleanup = startCleanupScheduler();
+  const server = app.listen(port, () => {
     console.log(`Server listening on port ${port}`);
   });
+
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    cleanup.stop();
+    server.close(() => {
+      process.exit(0);
+    });
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 export default app;

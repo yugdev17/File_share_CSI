@@ -118,6 +118,18 @@ function createInMemoryDbPool({ hookBeforeCommit } = {}) {
       return { rows: [] };
     }
 
+    if (normalized === 'SELECT pg_advisory_xact_lock($1)') {
+      return { rows: [{ pg_advisory_xact_lock: '' }] };
+    }
+
+    if (normalized.includes('AS user_bytes') && normalized.includes('AS global_bytes')) {
+      const [userId] = params;
+      const active = store.files.filter((f) => ['uploading', 'completing', 'ready'].includes(f.status));
+      const userBytes = active.filter((f) => f.owner_id === userId).reduce((sum, f) => sum + Number(f.size), 0);
+      const globalBytes = active.reduce((sum, f) => sum + Number(f.size), 0);
+      return { rows: [{ user_bytes: String(userBytes), global_bytes: String(globalBytes) }] };
+    }
+
     // SELECT existing file by owner_id + idempotency_key
     if (normalized.startsWith('SELECT id, name, size, mime_type, part_size, status, share_code, expires_at FROM files WHERE owner_id = $1 AND idempotency_key = $2')) {
       const [ownerId, idempotencyKey] = params;

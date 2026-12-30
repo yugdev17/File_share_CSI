@@ -8,11 +8,40 @@ import {
   PART_SIZE_BYTES,
   MAX_FILE_SIZE_BYTES,
   ALLOWED_EXPIRY_HOURS,
+  USER_QUOTA_BYTES,
+  GLOBAL_QUOTA_BYTES,
+  QUOTA_LOCK_KEY,
   parsePositiveInt,
   parseFileId,
   normalizePartMd5,
   validatePartsManifest,
 } from '../utils/validation.js';
+
+async function getActiveUsage(queryable, userId) {
+  const res = await queryable.query(
+    `SELECT
+       COALESCE(SUM(CASE WHEN owner_id = $1 THEN size ELSE 0 END), 0) AS user_bytes,
+       COALESCE(SUM(size), 0) AS global_bytes
+     FROM files
+     WHERE status IN ('uploading', 'completing', 'ready')`,
+    [userId]
+  );
+  const row = res.rows[0] || {};
+  return {
+    userBytes: Number(row.user_bytes || 0),
+    globalBytes: Number(row.global_bytes || 0),
+  };
+}
+
+function checkQuota(usage, parsedSize, { userQuotaBytes, globalQuotaBytes }) {
+  if (usage.userBytes + parsedSize > userQuotaBytes) {
+    return { error: 'User storage quota exceeded (2 GiB limit)' };
+  }
+  if (usage.globalBytes + parsedSize > globalQuotaBytes) {
+    return { error: 'Global storage quota exceeded. Please try again later.' };
+  }
+  return null;
+}
 
 async function loadExistingIdempotentUpload(queryable, userId, idempotencyKey, cleanName, parsedSize, manifestParts) {
   const existing = await queryable.query(
@@ -122,7 +151,13 @@ function toPublicFile(file) {
   return pub;
 }
 
-export function createFilesRouter({ dbPool = pool, storage = defaultStorage, codeGen = generateShareCode } = {}) {
+export function createFilesRouter({
+  dbPool = pool,
+  storage = defaultStorage,
+  codeGen = generateShareCode,
+  userQuotaBytes = USER_QUOTA_BYTES,
+  globalQuotaBytes = GLOBAL_QUOTA_BYTES,
+} = {}) {
   const router = express.Router();
 
   // Apply requireAuth to all routes in this router
@@ -210,6 +245,13 @@ export function createFilesRouter({ dbPool = pool, storage = defaultStorage, cod
         return res.status(200).json(existing);
       }
 
+      // Fast-path quota pre-check before creating a multipart upload in B2
+      const preUsage = await getActiveUsage(dbPool, userId);
+      const preQuotaError = checkQuota(preUsage, parsedSize, { userQuotaBytes, globalQuotaBytes });
+      if (preQuotaError) {
+        return res.status(413).json({ error: preQuotaError.error });
+      }
+
       const storageKey = uuidv4();
       const uploadId = await storage.createMultipartUpload({ key: storageKey, contentType: cleanMimeType });
 
@@ -218,6 +260,17 @@ export function createFilesRouter({ dbPool = pool, storage = defaultStorage, cod
       try {
         client = await dbPool.connect();
         await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock($1)', [QUOTA_LOCK_KEY]);
+
+        // Authoritative race-proof quota check under advisory lock
+        const lockedUsage = await getActiveUsage(client, userId);
+        const lockedQuotaError = checkQuota(lockedUsage, parsedSize, { userQuotaBytes, globalQuotaBytes });
+        if (lockedQuotaError) {
+          const quotaErr = new Error(lockedQuotaError.error);
+          quotaErr.quotaStatus = 413;
+          quotaErr.quotaMessage = lockedQuotaError.error;
+          throw quotaErr;
+        }
 
         const fileResult = await client.query(
           `INSERT INTO files 
@@ -261,7 +314,7 @@ export function createFilesRouter({ dbPool = pool, storage = defaultStorage, cod
           console.warn('Abort failed after file init error:', abortErr.message);
         }
 
-        if (err?.code === '23505') {
+        if (err?.quotaStatus === 413 || err?.code === '23505') {
           const winner = await loadExistingIdempotentUpload(
             dbPool,
             userId,
@@ -275,6 +328,9 @@ export function createFilesRouter({ dbPool = pool, storage = defaultStorage, cod
               return res.status(409).json({ error: 'Idempotency key already used for a different file' });
             }
             return res.status(200).json(winner);
+          }
+          if (err?.quotaStatus === 413) {
+            return res.status(413).json({ error: err.quotaMessage });
           }
         }
 
@@ -692,6 +748,71 @@ export function createFilesRouter({ dbPool = pool, storage = defaultStorage, cod
     } catch (err) {
       console.error('Abort error:', err);
       res.status(500).json({ error: 'Failed to abort upload' });
+    }
+  });
+
+  /**
+   * POST /api/files/:id/revoke
+   * Purpose: Immediately revoke a ready file's share code so downloads return 404
+   */
+  router.post('/:id/revoke', async (req, res) => {
+    const fileId = parseFileId(req.params.id);
+    if (!fileId) return res.status(404).json({ error: 'File not found' });
+    const userId = req.session.userId;
+
+    try {
+      const result = await dbPool.query(
+        'SELECT id, name, size, mime_type, part_size, status, share_code, expires_at FROM files WHERE id = $1 AND owner_id = $2',
+        [fileId, userId]
+      );
+
+      if (result.rows.length === 0) return res.status(404).json({ error: 'File not found' });
+      const file = result.rows[0];
+
+      if (file.status === 'revoked') {
+        return res.status(200).json({ file: toPublicFile(file) });
+      }
+
+      if (file.status !== 'ready') {
+        return res.status(409).json({ error: `Cannot revoke file in status: ${file.status}` });
+      }
+
+      const claimRes = await dbPool.query(
+        `UPDATE files
+         SET status = 'revoked'
+         WHERE id = $1 AND owner_id = $2 AND status = 'ready'
+         RETURNING id, name, size, mime_type, part_size, status, share_code, expires_at`,
+        [fileId, userId]
+      );
+
+      if (claimRes.rows.length === 0) {
+        const latestRes = await dbPool.query(
+          'SELECT id, name, size, mime_type, part_size, status, share_code, expires_at FROM files WHERE id = $1 AND owner_id = $2',
+          [fileId, userId]
+        );
+        if (latestRes.rows.length === 0) {
+          return res.status(404).json({ error: 'File not found' });
+        }
+        const latest = latestRes.rows[0];
+        if (latest.status === 'revoked') {
+          return res.status(200).json({ file: toPublicFile(latest) });
+        }
+        return res.status(409).json({ error: `Cannot revoke file in status: ${latest.status}` });
+      }
+
+      try {
+        await dbPool.query(
+          "INSERT INTO transfer_history (file_id, user_id, type, result) VALUES ($1, $2, 'revoke', 'success')",
+          [fileId, userId]
+        );
+      } catch (histErr) {
+        console.warn('History insert failed after revoke:', histErr?.message);
+      }
+
+      return res.status(200).json({ file: toPublicFile(claimRes.rows[0]) });
+    } catch (err) {
+      console.error('Revoke error:', err);
+      return res.status(500).json({ error: 'Failed to revoke file' });
     }
   });
 

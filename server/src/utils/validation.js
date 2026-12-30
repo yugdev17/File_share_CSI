@@ -2,6 +2,9 @@ export const PG_INT4_MAX = 2147483647;
 export const PART_SIZE_BYTES = 8 * 1024 * 1024;
 export const MAX_FILE_SIZE_BYTES = 500 * 1024 * 1024;
 export const ALLOWED_EXPIRY_HOURS = new Set([1, 24, 168]);
+export const USER_QUOTA_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB
+export const GLOBAL_QUOTA_BYTES = Math.round(9.0 * 1024 * 1024 * 1024); // 9.0 GiB (~9.66 decimal GB)
+export const QUOTA_LOCK_KEY = 73910421; // fixed 32-bit pg_advisory_xact_lock key
 
 /**
  * Strictly parse a positive safe integer within [min, max].

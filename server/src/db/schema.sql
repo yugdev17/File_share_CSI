@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS files (
   status TEXT NOT NULL DEFAULT 'uploading',
   share_code TEXT UNIQUE,
   expires_at TIMESTAMPTZ,
+  storage_deleted_at TIMESTAMPTZ,
   idempotency_key TEXT,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   UNIQUE (owner_id, idempotency_key)
@@ -46,3 +47,5 @@ CREATE TABLE IF NOT EXISTS session (
   sess JSONB NOT NULL,
   expire TIMESTAMPTZ NOT NULL
 );
+
+ALTER TABLE files ADD COLUMN IF NOT EXISTS storage_deleted_at TIMESTAMPTZ;
