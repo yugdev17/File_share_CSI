@@ -1,5 +1,5 @@
 import { pool } from '../config/db.js';
-import * as defaultStorage from './r2.js';
+import * as defaultStorage from './storage.js';
 
 export const DEFAULT_CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
 export const ABANDONED_UPLOAD_HOURS = 24;

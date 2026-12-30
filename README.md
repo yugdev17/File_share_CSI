@@ -55,16 +55,15 @@ File_share_CSI/
 │       ├── db/                      # schema.sql, migrate.js
 │       ├── middleware/              # auth.js (requireAuth), rateLimit.js
 │       ├── api/                     # auth.js, files.js, share.js, history.js
-│       ├── services/                # r2.js (B2 S3 client wrapper), cleanup.js
+│       ├── services/                # storage.js (B2 S3 client wrapper), cleanup.js
 │       └── utils/                   # shareCode.js, validation.js
-├── UI_THEME.md                      # Preserved design tokens and dark glass theme reference
-├── PROGRESS.md                      # Project milestone and verification log
+├── docs/
+│   └── UI_THEME.md                  # Preserved design tokens and dark glass theme reference
 └── README.md
 ```
 
 **Related Docs:**
-- [UI_THEME.md](UI_THEME.md) — Existing obsidian + emerald dark glass design system and component styles.
-- [PROGRESS.md](PROGRESS.md) — Implementation progress, verification status, and engineering log.
+- [docs/UI_THEME.md](docs/UI_THEME.md) — Existing obsidian + emerald dark glass design system and component styles.
 
 ---
 
@@ -83,7 +82,7 @@ Every major design choice is documented here along with why it was made:
 - **Unbiased CSPRNG share codes & anti-enumeration** — Share codes are `8` characters drawn via `crypto.randomInt` from a `31`-character unambiguous alphabet (`23456789ABCDEFGHJKMNPQRSTUVWXYZ`, omitting visually confusing `0/O/1/I/L`). Lookups (`GET /api/share/:code`, `POST /api/share/:code/download`) return the exact same HTTP `404` payload (`"Share code is invalid or no longer available"`) for malformed, nonexistent, expired, and revoked codes, and are rate-limited to `10 req/min/IP` alongside login.
 - **Transactional quotas & overlap-guarded cleanup** — Storage limits are `2 GiB` per user and `9.0 GiB` global (~`9.66` decimal GB, safely under B2's `10 GB` free tier). Active usage (`uploading`, `completing`, `ready`) is checked inside a PostgreSQL transaction guarded by `pg_advisory_xact_lock` (`73910421`) so concurrent uploads cannot oversubscribe quota. A background cleanup scheduler runs at startup and every `15 minutes` (overlap-guarded) to abort abandoned `uploading` uploads older than `24 hours`, mark overdue `ready` files `expired`, and delete B2 objects for `expired`/`revoked` files while tracking completion via `storage_deleted_at`.
 - **Session security & cross-tab sync** — Passwords use `bcryptjs` (`12` rounds). Sessions persist in PostgreSQL (`session` table, 7-day TTL) with `HttpOnly`, `Secure` (in production or when `SameSite=none`), and `SameSite=Lax` cookies by default. Client auth changes propagate across open tabs via `BroadcastChannel` (`file_share_auth`) with a `localStorage` fallback (`file_share_auth_event`) so logout or account switches immediately clear cached upload chunks and UI state.
-- **Dashboard workspace** — Preserves the obsidian + emerald dark glass design system ([UI_THEME.md](UI_THEME.md)) with three tabs (**Upload** | **My files** | **Transfer history**) and an Account dropdown displaying a live storage usage bar.
+- **Dashboard workspace** — Preserves the obsidian + emerald dark glass design system ([docs/UI_THEME.md](docs/UI_THEME.md)) with three tabs (**Upload** | **My files** | **Transfer history**) and an Account dropdown displaying a live storage usage bar.
 
 ---
 

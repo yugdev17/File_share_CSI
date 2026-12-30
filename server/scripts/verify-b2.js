@@ -10,7 +10,7 @@ import {
   listParts,
   headObject,
   getBucketCors,
-} from '../src/services/r2.js';
+} from '../src/services/storage.js';
 
 const REQUIRED_ENV_VARS = [
   'B2_ENDPOINT',

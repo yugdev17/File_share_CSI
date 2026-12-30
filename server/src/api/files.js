@@ -2,7 +2,7 @@ import express from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { pool } from '../config/db.js';
 import { requireAuth } from '../middleware/auth.js';
-import * as defaultStorage from '../services/r2.js';
+import * as defaultStorage from '../services/storage.js';
 import { generateShareCode } from '../utils/shareCode.js';
 import {
   PART_SIZE_BYTES,

@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { putBucketCors, getBucketCors } from '../src/services/r2.js';
+import { putBucketCors, getBucketCors } from '../src/services/storage.js';
 
 const clientOrigin = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
 const bucketName = process.env.B2_BUCKET_NAME || '<bucket-name>';

@@ -1,7 +1,7 @@
 import express from 'express';
 import { pool } from '../config/db.js';
 import { codeLookupLimiter } from '../middleware/rateLimit.js';
-import { getDownloadUrl } from '../services/r2.js';
+import { getDownloadUrl } from '../services/storage.js';
 import { SHARE_CODE_LENGTH } from '../utils/shareCode.js';
 
 export const SHARE_UNAVAILABLE_ERROR = 'Share code is invalid or no longer available';
