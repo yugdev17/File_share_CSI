@@ -1,12 +1,24 @@
 import 'dotenv/config';
 import { putBucketCors, getBucketCors } from '../src/services/storage.js';
 
-const clientOrigin = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+const rawClientOrigins = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+const allowedOrigins = [
+  ...new Set(
+    rawClientOrigins
+      .split(',')
+      .map((origin) => origin.trim().replace(/\/+$/, ''))
+      .filter(Boolean)
+  ),
+];
+if (allowedOrigins.length === 0) {
+  console.error('Error: CLIENT_ORIGIN must contain at least one non-empty origin.');
+  process.exit(1);
+}
 const bucketName = process.env.B2_BUCKET_NAME || '<bucket-name>';
 
 const s3CorsRules = [
   {
-    AllowedOrigins: [clientOrigin],
+    AllowedOrigins: allowedOrigins,
     AllowedMethods: ['PUT', 'GET', 'HEAD'],
     AllowedHeaders: ['Content-MD5', 'Content-Type'],
     ExposeHeaders: ['ETag'],
@@ -17,7 +29,7 @@ const s3CorsRules = [
 const b2CliCorsRules = [
   {
     corsRuleName: 'file-share-csi-s3-uploads',
-    allowedOrigins: [clientOrigin],
+    allowedOrigins,
     allowedHeaders: ['content-md5', 'content-type'],
     allowedOperations: ['s3_put', 's3_get', 's3_head'],
     exposeHeaders: ['etag'],
@@ -41,7 +53,7 @@ function sanitizeError(err) {
 async function main() {
   console.log('=== Backblaze B2 S3 CORS Setup ===');
   console.log(`Bucket: ${bucketName}`);
-  console.log(`Origin: ${clientOrigin}`);
+  console.log(`Origins: ${allowedOrigins.join(', ')}`);
   console.log('');
 
   try {

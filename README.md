@@ -181,6 +181,8 @@ Browser multipart uploads send `PUT` requests with `Content-MD5` and must read b
 ]
 ```
 
+`CLIENT_ORIGIN` also accepts a comma-separated list (e.g., `https://<app>.onrender.com,http://localhost:5173`) when configuring Backblaze B2 CORS for both production and local development.
+
 If your bucket-scoped application key does not have the `writeBuckets` capability, `set-b2-cors.js` prints the equivalent Backblaze B2 CLI rule (`corsRuleName: "file-share-csi-s3-uploads"`, `allowedOperations: ["s3_put", "s3_get", "s3_head"]`, `allowedHeaders: ["content-md5", "content-type"]`, `exposeHeaders: ["etag"]`, `maxAgeSeconds: 3600`) and example `b2 bucket update --cors-rules ... <bucket-name> allPrivate` command so you can run it once with a key that has `writeBuckets`.
 
 ### Lifecycle Rule (Recommended Defense-in-Depth)
